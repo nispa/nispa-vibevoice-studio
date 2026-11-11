@@ -26,11 +26,32 @@ def format_ms_to_srt_time(ms: int) -> str:
     minutes = minutes % 60
     return f"{hours:02d}:{minutes:02d}:{seconds:02d},{milliseconds:03d}"
 
+def _write_output_atomic(filename: str, data: bytes) -> None:
+    """Writes a final output under OUTPUTS_DIR without exposing a half-written file."""
+    from core.config import OUTPUTS_DIR
+    target = (OUTPUTS_DIR / filename).resolve()
+    if target.parent != OUTPUTS_DIR.resolve():
+        raise ValueError("Invalid output filename")
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(target)
+
+
 @router.post("/{job_id}/finalize")
-async def finalize_job_audio(job_id: int, output_format: str = Query("mp3")):
+async def finalize_job_audio(
+    job_id: int,
+    output_format: str = Query("mp3", pattern="^(mp3|wav)$"),
+    persist: bool = Query(False),
+):
     """
-    Retrieves all segments for a job from the database, extracts their 
-    embedded audio (Base64), and joins them into a single file.
+    Retrieves all segments for a job from the database, loads their audio
+    (file path or embedded Base64), and joins them into a single file.
+
+    With ``persist=true`` the result is written to ``data/outputs/`` as
+    ``job_{id}_final.{fmt}`` (replacing the previous rebuild) and a JSON body
+    ``{"audio_url": "/outputs/..."}`` is returned instead of the file. This is
+    used to refresh the final voiceover after single segments are regenerated.
     """
     job = get_job(job_id)
     if not job:
@@ -91,6 +112,10 @@ async def finalize_job_audio(job_id: int, output_format: str = Query("mp3")):
             )
         
         filename = f"job_{job_id}_final.{output_format.lower()}"
+        if persist:
+            await asyncio.to_thread(_write_output_atomic, filename, final_audio_bytes)
+            return {"audio_url": f"/outputs/{filename}", "format": output_format.lower()}
+
         media_type = "audio/mpeg" if output_format.lower() == "mp3" else "audio/wav"
         
         return StreamingResponse(

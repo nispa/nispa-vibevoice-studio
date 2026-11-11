@@ -44,7 +44,8 @@ export function revokeAudioUrl(url: string | null | undefined): void {
 export function serializeAudioUrl(url: string | undefined | null): string | null {
     if (!url || url.startsWith('blob:')) return null;
     if (url.includes('/audio-files/')) {
-        return 'data/audio-rendering/' + url.split('/audio-files/')[1];
+        // Drop cache-busting query (?v=...) — the DB stores the plain file path.
+        return 'data/audio-rendering/' + url.split('/audio-files/')[1].split('?')[0];
     }
     return url;
 }

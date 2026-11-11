@@ -141,6 +141,7 @@ class TTSQueueManager:
                                 "voice_id": update.get("voice_id", ""),
                                 "speaker": update.get("speaker", ""),
                                 "model_name": update.get("model_name", ""),
+                                "voice_description": update.get("voice_description"),
                                 "language": update.get("language", "")
                             })
 

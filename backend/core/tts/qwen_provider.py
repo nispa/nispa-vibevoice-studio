@@ -215,6 +215,41 @@ class Qwen3TTSProvider(TTSProvider):
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
+    _CUSTOM_SPEAKERS = ("Vivian", "Ryan", "Daisy", "Bella")
+
+    def _resolve_mode(self, model_name: str, reference_audio_path: Optional[str],
+                      voice_description: Optional[str]) -> str:
+        """Picks the generation mode from catalog capabilities (no name-substring checks).
+
+        Returns one of 'clone', 'design', 'custom'. Raises ValueError with an
+        actionable message when the request cannot be served by this model.
+        """
+        from core.tts.catalog import resolve_model_capabilities
+        caps = resolve_model_capabilities(model_name)
+        if caps.supports_voice_clone:
+            if reference_audio_path:
+                return "clone"
+            raise ValueError(
+                f"Model '{caps.display_name}' requires a reference voice (Voice Cloning). "
+                f"Select a voice in the dropdown."
+            )
+        if caps.supports_voice_design:
+            if voice_description and voice_description.strip():
+                return "design"
+            raise ValueError(
+                f"Model '{caps.display_name}' cannot clone a reference voice: it generates a voice "
+                f"from a text description. Fill in the 'Voice Design' description, or pick a "
+                f"Base model to use the selected voice."
+            )
+        return "custom"
+
+    def _custom_speaker(self, voice_id: Optional[str]) -> str:
+        if voice_id:
+            potential = voice_id.split('-')[-1].capitalize()
+            if potential in self._CUSTOM_SPEAKERS:
+                return potential
+        return "Vivian"
+
     def synthesize(self, text: str, model_name: str, reference_audio_path: Optional[str] = None, voice_id: Optional[str] = None, voice_description: Optional[str] = None, language: Optional[str] = None, skip_cleanup: bool = False) -> bytes:
         if not text or not text.strip():
             return self._get_silent_wav()
@@ -233,12 +268,8 @@ class Qwen3TTSProvider(TTSProvider):
 
         _locals: dict = {}
         try:
-            is_design_model = "VoiceDesign" in model_name
-            is_custom_model = "CustomVoice" in model_name
-            is_base_model = "Base" in model_name
-
-            # Priority 1: Voice Cloning if reference audio is provided
-            if reference_audio_path and (is_base_model or is_custom_model or not is_design_model):
+            mode = self._resolve_mode(model_name, reference_audio_path, voice_description)
+            if mode == "clone":
                 print(f"[Qwen-TTS] Mode: Voice Clone [voice_id={voice_id or 'unknown'}] [tx={'yes' if ref_text else 'no'}] ({language})")
                 try:
                     _locals["wavs"], sr = self.model.generate_voice_clone(
@@ -249,29 +280,17 @@ class Qwen3TTSProvider(TTSProvider):
                     if "sox" in str(e).lower():
                         print("[Qwen-TTS] ERROR: SoX is required for Voice Cloning. Install: brew install sox")
                     raise
-            # Priority 2: Voice Design if text description is provided and no reference audio
-            elif voice_description and (is_design_model or is_base_model):
-                print(f"[Qwen-TTS] Mode: Voice Design [voice_id={voice_id or 'none'}] ({language})")
+            elif mode == "design":
+                print(f"[Qwen-TTS] Mode: Voice Design ({language})")
                 _locals["wavs"], sr = self.model.generate_voice_design(
-                    text=text, description=voice_description, language=language
+                    text=text, instruct=voice_description, language=language
                 )
-            elif is_custom_model:
-                speaker = "Vivian"
-                if voice_id:
-                    potential = voice_id.split('-')[-1].capitalize()
-                    if potential in ["Vivian", "Ryan", "Daisy", "Bella"]:
-                        speaker = potential
+            else:
+                speaker = self._custom_speaker(voice_id)
                 print(f"[Qwen-TTS] Mode: Custom Built-in [Speaker: {speaker}] ({language})")
                 _locals["wavs"], sr = self.model.generate_custom_voice(
                     text=text, language=language, speaker=speaker
                 )
-            elif is_base_model:
-                raise ValueError(
-                    f"Model '{model_name}' is a Base model and requires a reference audio (Voice Cloning). "
-                    f"Select a voice in the dropdown or install a CustomVoice model."
-                )
-            else:
-                raise ValueError(f"Unsupported configuration for model '{model_name}'.")
 
             return self._wav_from_tensor(_locals["wavs"][0], sr)
 
@@ -286,34 +305,19 @@ class Qwen3TTSProvider(TTSProvider):
     def _call_model_batch(self, model_name: str, texts: list, language: str,
                           reference_audio_path: Optional[str], ref_text: Optional[str],
                           voice_id: Optional[str], voice_description: Optional[str]) -> tuple:
-        is_design_model = "VoiceDesign" in model_name
-        is_custom_model = "CustomVoice" in model_name
-        is_base_model = "Base" in model_name
-
-        # Priority 1: Voice Cloning if reference audio is provided
-        if reference_audio_path and (is_base_model or is_custom_model or not is_design_model):
+        mode = self._resolve_mode(model_name, reference_audio_path, voice_description)
+        if mode == "clone":
             return self.model.generate_voice_clone(
                 text=texts, ref_audio=reference_audio_path, ref_text=ref_text,
                 language=language, x_vector_only_mode=not bool(ref_text)
             )
-        # Priority 2: Voice Design if text description is provided and no reference audio
-        elif voice_description and (is_design_model or is_base_model):
+        if mode == "design":
             return self.model.generate_voice_design(
-                text=texts, description=voice_description, language=language
+                text=texts, instruct=voice_description, language=language
             )
-        elif is_custom_model:
-            speaker = "Vivian"
-            if voice_id:
-                potential = voice_id.split('-')[-1].capitalize()
-                if potential in ["Vivian", "Ryan", "Daisy", "Bella"]:
-                    speaker = potential
-            return self.model.generate_custom_voice(
-                text=texts, language=language, speaker=speaker
-            )
-        else:
-            raise ValueError(
-                f"Model '{model_name}' is a Base model and requires a reference audio."
-            )
+        return self.model.generate_custom_voice(
+            text=texts, language=language, speaker=self._custom_speaker(voice_id)
+        )
 
     def synthesize_batch(self, texts: list, model_name: str, reference_audio_path: Optional[str] = None, voice_id: Optional[str] = None, voice_description: Optional[str] = None, language: Optional[str] = None) -> list:
         if not texts:

@@ -44,6 +44,13 @@ export const ttsApi = {
             method: 'POST'
         }),
 
+    /** Rebuilds the job's final voiceover from its current segments and saves it under data/outputs. */
+    rebuildFinalAudio: (jobId: number, outputFormat: 'mp3' | 'wav') =>
+        apiPostForm<{ audio_url: string; format: string }>(
+            `/api/jobs/${jobId}/finalize?output_format=${outputFormat}&persist=true`,
+            new FormData()
+        ),
+
     exportAudioSegments: (body: FormData) =>
         apiFetch('/api/export-audio-segments', { method: 'POST', body }),
 

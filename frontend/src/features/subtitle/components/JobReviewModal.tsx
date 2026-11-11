@@ -1,8 +1,9 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { X, CheckCircle2, Download, Loader2, Music, FileText, AlertCircle, RefreshCw, Scissors } from 'lucide-react';
 import { AudioWaveformPlayer } from '../../../components/ui/AudioWaveformPlayer';
 import { AudioTrimmer } from '../../../components/ui/AudioTrimmer';
 import { useSubtitleContext } from '../context/SubtitleContext';
+import { useGlobalContext } from '../../../context/GlobalContext';
 import type { SubtitleSegment } from '../context/SubtitleContext';
 import { ttsApi } from '../../../services/ttsApi';
 import { API_BASE_URL } from '../../../services/apiClient';
@@ -31,7 +32,75 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
     const [filterGenerated, setFilterGenerated] = useState(true);
     const itemsPerPage = 10;
     
-    const { setSubtitleSegments, updateJob, selectedVoiceId, selectedModel, selectedLanguage } = useSubtitleContext();
+    const [isRebuilding, setIsRebuilding] = useState(false);
+    const rebuildSeqRef = useRef(0);
+
+    const {
+        setSubtitleSegments, updateJob, selectedVoiceId, selectedModel, selectedLanguage,
+        setCurrentAudioUrl, voiceDescription,
+    } = useSubtitleContext();
+    const { audioUrl: finalAudioUrl, setAudioUrl } = useGlobalContext();
+
+    // Latest segments, updated synchronously on every local edit. Concurrent
+    // regenerations patch this instead of the (possibly stale) `segments` prop,
+    // so one edit can never overwrite another.
+    const latestSegmentsRef = useRef<SubtitleSegment[]>(segments);
+    useEffect(() => {
+        latestSegmentsRef.current = segments;
+    }, [segments]);
+
+    // Serializes "save to DB + rebuild final file" so writes reach the backend
+    // in order and the final file always reflects the last saved state.
+    const persistChainRef = useRef<Promise<void>>(Promise.resolve());
+
+    const applySegmentPatch = (index: number, patch: Partial<SubtitleSegment>) => {
+        const next = latestSegmentsRef.current.map(s => (s.index === index ? { ...s, ...patch } : s));
+        latestSegmentsRef.current = next;
+        setSubtitleSegments(next);
+    };
+
+    /**
+     * Rebuilds the final voiceover from the segments saved in the DB, so the
+     * result player/download reflects regenerated or trimmed segments.
+     * Only the latest request updates the UI.
+     */
+    const rebuildFinalAudio = async (id: number) => {
+        const seq = ++rebuildSeqRef.current;
+        const format: 'mp3' | 'wav' = finalAudioUrl?.split('?')[0].toLowerCase().endsWith('.wav') ? 'wav' : 'mp3';
+        setIsRebuilding(true);
+        try {
+            const { audio_url } = await ttsApi.rebuildFinalAudio(id, format);
+            if (seq !== rebuildSeqRef.current) return;
+            // Cache-busting query: the file name is stable, so the player must see a new src.
+            const url = `${API_BASE_URL}${audio_url}?v=${Date.now()}`;
+            setAudioUrl(url);
+            setCurrentAudioUrl(url);
+        } catch (e: unknown) {
+            if (seq !== rebuildSeqRef.current) return;
+            setError(`Segment saved, but rebuilding the final voiceover failed: ${e instanceof Error ? e.message : String(e)}`);
+        } finally {
+            if (seq === rebuildSeqRef.current) setIsRebuilding(false);
+        }
+    };
+
+    /**
+     * Queues a DB save of the latest segments, then a final-file rebuild.
+     * Resolves once the save is done (rejects if it fails); the rebuild keeps
+     * running in the queue and reports its own status/errors.
+     */
+    const persistAndRebuild = (): Promise<void> => {
+        if (!jobId) return Promise.resolve();
+        const id = jobId;
+        const saved = persistChainRef.current.then(async () => {
+            const dbSegments = latestSegmentsRef.current.map(s => ({
+                ...s,
+                audioUrl: serializeAudioUrl(s.audioUrl),
+            }));
+            await updateJob(id, { modified_segments: dbSegments });
+        });
+        persistChainRef.current = saved.then(() => rebuildFinalAudio(id)).catch(() => undefined);
+        return saved;
+    };
 
     const audioUrlMap = useMemo(() => {
         const map: Record<number, string | undefined> = {};
@@ -51,22 +120,13 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
     if (!isOpen) return null;
 
     const handleTrimmed = async (index: number, newB64: string) => {
-        const newAudioUrl = `data:audio/wav;base64,${newB64}`;
-
-        const updatedSegments = segments.map(s =>
-            s.index === index ? { ...s, audioUrl: newAudioUrl } : s
-        );
-        setSubtitleSegments(updatedSegments);
-
-        if (jobId) {
-            const dbSegments = updatedSegments.map(s => ({
-                ...s,
-                audioUrl: serializeAudioUrl(s.audioUrl),
-            }));
-            await updateJob(jobId, { modified_segments: dbSegments });
-        }
-
+        applySegmentPatch(index, { audioUrl: `data:audio/wav;base64,${newB64}` });
         setTrimmingId(null);
+        try {
+            await persistAndRebuild();
+        } catch (e: unknown) {
+            setError(`Failed to save trimmed segment #${index}: ${e instanceof Error ? e.message : String(e)}`);
+        }
     };
 
     // Filter segments based on toggle
@@ -94,6 +154,7 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
         const voiceId = seg.voice_id || selectedVoiceId;
         const modelName = seg.model_name || selectedModel;
         const lang = seg.language || selectedLanguage;
+        const description = (seg.voice_description || voiceDescription || '').trim();
 
         if (!voiceId) {
             setError("Cannot regenerate: No voice selected.");
@@ -109,6 +170,9 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
             fd.append('voice_id', voiceId);
             fd.append('model_name', modelName);
             fd.append('language', lang);
+            if (description) {
+                fd.append('voice_description', description);
+            }
             if (jobId !== null) {
                 fd.append('job_id', String(jobId));
                 fd.append('segment_index', String(seg.index));
@@ -119,24 +183,18 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
 
             // Prefer file path (stored on disk); fall back to base64 for immediate playback
             const newAudioUrl = data.audio_path
-                ? filePathToHttpUrl(data.audio_path, API_BASE_URL)
+                ? `${filePathToHttpUrl(data.audio_path, API_BASE_URL)}?v=${Date.now()}`
                 : `data:audio/wav;base64,${data.audio_base64}`;
 
-            const updatedSegments = segments.map(s =>
-                s.index === seg.index
-                    ? { ...s, audioUrl: newAudioUrl, voice_id: voiceId, model_name: modelName, language: lang }
-                    : s
-            );
+            applySegmentPatch(seg.index, {
+                audioUrl: newAudioUrl,
+                voice_id: voiceId,
+                model_name: modelName,
+                voice_description: description || null,
+                language: lang,
+            });
 
-            setSubtitleSegments(updatedSegments);
-
-            if (jobId) {
-                const dbSegments = updatedSegments.map(s => ({
-                    ...s,
-                    audioUrl: serializeAudioUrl(s.audioUrl),
-                }));
-                await updateJob(jobId, { modified_segments: dbSegments });
-            }
+            await persistAndRebuild();
 
         } catch (e: unknown) {
             console.error("Regeneration error:", e);
@@ -154,6 +212,8 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
         setError(null);
         
         try {
+            // Make sure pending segment edits are saved before assembling.
+            await persistChainRef.current;
             const response = await ttsApi.finalizeJob(jobId, 'mp3');
 
             if (!response.ok) {
@@ -363,6 +423,14 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
 
                 {/* Footer */}
                 <div className="px-8 py-6 bg-slate-900/80 border-t border-slate-800 flex flex-col gap-4">
+                    <div role="status" aria-live="polite" className="text-xs text-indigo-300">
+                        {isRebuilding && (
+                            <span className="flex items-center gap-2">
+                                <Loader2 size={14} className="animate-spin" />
+                                Updating the final voiceover with your changes...
+                            </span>
+                        )}
+                    </div>
                     {error && (
                         <div className="flex items-center gap-2 text-rose-400 text-xs bg-rose-500/5 border border-rose-500/20 p-3 rounded-xl animate-shake">
                             <AlertCircle size={14} />

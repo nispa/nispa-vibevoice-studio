@@ -74,12 +74,12 @@ def test_qwen3_logic_switching():
              patch('builtins.open', mock_open(read_data="test transcription")), \
              patch('torchaudio.load', return_value=(torch.zeros(1, 1000), 16000)):
             
-            provider.synthesize("text", "Qwen3-TTS-Base", voice_id="it-marco")
+            provider.synthesize("text", "qwen3-1.7b-base", voice_id="it-marco")
             # Should call generate_voice_clone
             assert provider.model.generate_voice_clone.called
 
         # C. Test Custom Voice (CustomVoice Model)
-        provider.synthesize("text", "Qwen3-TTS-CustomVoice")
+        provider.synthesize("text", "qwen3-1.7b-custom")
         provider.model.generate_custom_voice.assert_called_once()
 
 # --- 4. Reprocess Audio (Noise Reduction) Logic ---

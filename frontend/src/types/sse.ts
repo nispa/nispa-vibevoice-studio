@@ -8,6 +8,7 @@ export interface SseNewSegment {
     audio_b64: string;
     voice_id: string;
     model_name: string;
+    voice_description?: string | null;
     language: string;
 }
 

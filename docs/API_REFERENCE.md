@@ -360,8 +360,8 @@ Permanently delete a job record from `data/jobs.db`.
 
 ### `POST /jobs/{job_id}/finalize`
 Assemble all segment WAV files into a single time-aligned output file.
-- **Query Params:** `output_format` (`mp3` or `wav`).
-- **Response:** Audio file download.
+- **Query Params:** `output_format` (`mp3` or `wav`), `persist` (bool, default `false`).
+- **Response:** Audio file download. With `persist=true`, the file is written to `data/outputs/job_{job_id}_final.{fmt}` (replacing any previous rebuild) and the response is JSON: `{"audio_url": "/outputs/job_{job_id}_final.mp3", "format": "mp3"}`. The Review & Finalize modal uses this to refresh the final voiceover automatically after a segment is regenerated or trimmed.
 
 ### `GET /jobs/{job_id}/export-srt`
 Export the modified segments of a job as an `.srt` file.

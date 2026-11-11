@@ -17,6 +17,7 @@ class SubtitleSegmentData(BaseModel):
         audioBase64 (Optional[str]): Raw base64 encoded audio data.
         voice_id (Optional[str]): Specific voice used for this segment.
         model_name (Optional[str]): Specific model used for this segment.
+        voice_description (Optional[str]): Voice Design prompt used for this segment, if any.
         language (Optional[str]): Target language of this segment.
         isApproved (Optional[bool]): Whether the user has verified this segment.
     """
@@ -29,6 +30,7 @@ class SubtitleSegmentData(BaseModel):
     audioUrl: Optional[str] = None
     voice_id: Optional[str] = None
     model_name: Optional[str] = None
+    voice_description: Optional[str] = None
     language: Optional[str] = None
     isApproved: Optional[bool] = False
     

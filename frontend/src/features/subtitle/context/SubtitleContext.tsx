@@ -28,6 +28,7 @@ export interface SubtitleSegment {
     audioBase64?: string;
     voice_id?: string;
     model_name?: string;
+    voice_description?: string | null;
     language?: string;
     isApproved?: boolean;
     duration_sec?: number;
@@ -73,6 +74,9 @@ interface SubtitleContextProps {
     clearLogs: () => void;
     currentAudioUrl: string | null;
     setCurrentAudioUrl: (url: string | null) => void;
+    /** Voice Design prompt for models that generate a voice from a description. */
+    voiceDescription: string;
+    setVoiceDescription: (d: string) => void;
 
     // 4. Subtitle Grouping & Editor
     groupByPunctuation: boolean;
@@ -148,6 +152,7 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
     // 3. Audio Generation Logs
     const { activityLogs, setActivityLogs, showLogsModal, setShowLogsModal, addLog, clearLogs } = useActivityLogs();
     const [currentAudioUrl, setCurrentAudioUrl] = useState<string | null>(null);
+    const [voiceDescription, setVoiceDescription] = useState<string>('');
 
     // 4. Subtitle Grouping
     const [groupByPunctuation, setGroupByPunctuation] = useState(false);
@@ -334,6 +339,7 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
             };
         });
         setSubtitleSegments(segments);
+        setVoiceDescription(segments.find(s => s.voice_description)?.voice_description || '');
 
         setSelectedVoiceId(job.voice_id);
         setSelectedModel(job.model_name);
@@ -364,6 +370,7 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
         showLogsModal, setShowLogsModal,
         addLog, clearLogs,
         currentAudioUrl, setCurrentAudioUrl,
+        voiceDescription, setVoiceDescription,
         groupByPunctuation, setGroupByPunctuation,
         previewData, setPreviewData,
         showPreview, setShowPreview,
@@ -396,6 +403,7 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
         addLog,
         clearLogs,
         currentAudioUrl,
+        voiceDescription,
         groupByPunctuation,
         previewData,
         showPreview,

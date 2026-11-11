@@ -80,3 +80,52 @@ def test_qwen_voice_clone_priority_over_design():
         # Verify voice_clone was called, NOT voice_design
         assert provider.model.generate_voice_clone.called
         assert not provider.model.generate_voice_design.called
+
+
+def _mock_provider():
+    import torch
+    provider = Qwen3TTSProvider()
+    provider._load_model = MagicMock()
+    provider.model = MagicMock()
+    for fn in ("generate_voice_design", "generate_voice_clone", "generate_custom_voice"):
+        getattr(provider.model, fn).return_value = ([torch.zeros(10)], 24000)
+    return provider
+
+
+def test_qwen_voicedesign_canonical_id_uses_design_with_instruct():
+    """Regression: canonical id 'qwen3-1.7b-voicedesign' must route to voice design
+    (not voice clone) and pass the description as upstream's `instruct` argument,
+    even when a reference voice is selected."""
+    provider = _mock_provider()
+    provider._get_voice_ref = MagicMock(return_value=("ref.wav", "hello"))
+
+    provider.synthesize("test", "qwen3-1.7b-voicedesign", voice_id="en-uk", voice_description="calm UK male")
+
+    assert not provider.model.generate_voice_clone.called
+    kwargs = provider.model.generate_voice_design.call_args.kwargs
+    assert kwargs["instruct"] == "calm UK male"
+    assert "description" not in kwargs
+
+
+def test_qwen_voicedesign_without_description_raises_actionable_error():
+    provider = _mock_provider()
+    provider._get_voice_ref = MagicMock(return_value=("ref.wav", "hello"))
+
+    with pytest.raises(RuntimeError, match="Voice Design"):
+        provider.synthesize("test", "qwen3-1.7b-voicedesign", voice_id="en-uk")
+    assert not provider.model.generate_voice_clone.called
+
+
+def test_qwen_voicedesign_batch_uses_design():
+    provider = _mock_provider()
+    provider.model.generate_voice_design.return_value = ([__import__("torch").zeros(10)] * 2, 24000)
+    out = provider.synthesize_batch(["a", "b"], "qwen3-0.6b-voicedesign", voice_description="warm voice", language="en")
+    assert len(out) == 2
+    assert provider.model.generate_voice_design.call_args.kwargs["instruct"] == "warm voice"
+    assert not provider.model.generate_voice_clone.called
+
+
+def test_qwen_base_canonical_id_requires_reference():
+    provider = _mock_provider()
+    with pytest.raises(RuntimeError, match="reference voice"):
+        provider.synthesize("test", "qwen3-1.7b-base")

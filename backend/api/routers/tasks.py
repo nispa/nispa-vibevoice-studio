@@ -343,6 +343,7 @@ async def create_subtitle_task(
                             db_segments_by_index[seg.index].pop("audioBase64", None)
                             db_segments_by_index[seg.index]["voice_id"] = voice_id
                             db_segments_by_index[seg.index]["model_name"] = model_name
+                            db_segments_by_index[seg.index]["voice_description"] = voice_description or None
                             db_segments_by_index[seg.index]["language"] = language
                             batch_had_new_audio = True
                     except Exception as db_e:
@@ -362,6 +363,7 @@ async def create_subtitle_task(
                     "segment_audio_b64": seg_audio_b64,
                     "voice_id": voice_id,
                     "model_name": model_name,
+                    "voice_description": voice_description or None,
                     "language": language,
                     "message": msg
                 }

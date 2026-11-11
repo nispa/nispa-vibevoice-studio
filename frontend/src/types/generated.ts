@@ -9,6 +9,7 @@ export interface GeneratedSegment {
     audioBase64: string;
     voice_id: string;
     model_name: string;
+    voice_description?: string | null;
     language: string;
 }
 

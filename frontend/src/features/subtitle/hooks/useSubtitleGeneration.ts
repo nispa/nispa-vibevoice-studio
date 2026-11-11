@@ -35,6 +35,8 @@ export const useSubtitleGeneration = () => {
         clearLogs,
         currentAudioUrl,
         setCurrentAudioUrl,
+        voiceDescription,
+        setVoiceDescription,
         setErrorMsg,
         groupByPunctuation,
         subtitleSegments,
@@ -52,7 +54,6 @@ export const useSubtitleGeneration = () => {
 
     const eventSourceRef = React.useRef<EventSource | null>(null);
     const [outputFormat, setOutputFormat] = React.useState<'mp3' | 'wav'>('mp3');
-    const [voiceDescription, setVoiceDescription] = React.useState<string>('');
 
     const selectedModelData = models.find(m => m.id === selectedModel);
     const supportsVoiceDesign = selectedModelData?.supports_voice_design || false;
@@ -94,6 +95,7 @@ export const useSubtitleGeneration = () => {
                         audioBase64: seg.audio_b64,
                         voice_id: seg.voice_id,
                         model_name: seg.model_name,
+                        voice_description: seg.voice_description,
                         language: seg.language
                     }));
 
@@ -110,6 +112,7 @@ export const useSubtitleGeneration = () => {
                                     audioBase64: newSeg.audioBase64,
                                     voice_id: newSeg.voice_id,
                                     model_name: newSeg.model_name,
+                                    voice_description: newSeg.voice_description,
                                     language: newSeg.language
                                 };
                             }
@@ -227,6 +230,11 @@ export const useSubtitleGeneration = () => {
 
         if (selectedModelData?.installed === false) {
             setErrorMsg(`The selected model (${selectedModelData.name}) is not installed yet. Please open the Models Manager or run download_model.py to install it.`);
+            return;
+        }
+
+        if (supportsVoiceDesign && !selectedModelData?.supports_voice_clone && !voiceDescription.trim()) {
+            setErrorMsg(`The selected model (${selectedModelData?.name}) cannot clone the selected voice: it creates a voice from a text description. Fill in the Voice Design description, or choose a Base model to use your voice.`);
             return;
         }
 

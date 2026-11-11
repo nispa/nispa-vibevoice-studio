@@ -16,6 +16,7 @@ export interface Segment {
     audioUrl?: string;
     voice_id?: string;
     model_name?: string;
+    voice_description?: string | null;
     language?: string;
     isApproved?: boolean;
     duration_sec?: number;
