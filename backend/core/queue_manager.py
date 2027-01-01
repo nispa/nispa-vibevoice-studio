@@ -138,6 +138,7 @@ class TTSQueueManager:
                                 "index": update.get("segment_index"),
                                 "text": update.get("segment_text"),
                                 "audio_b64": update["segment_audio_b64"],
+                                "audio_path": update.get("segment_audio_path"),
                                 "voice_id": update.get("voice_id", ""),
                                 "speaker": update.get("speaker", ""),
                                 "model_name": update.get("model_name", ""),

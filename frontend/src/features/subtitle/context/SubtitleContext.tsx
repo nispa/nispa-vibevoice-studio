@@ -5,10 +5,13 @@ import { useTtsSelection } from '../hooks/useTtsSelection';
 import { useJobPersistence } from '../hooks/useJobPersistence';
 import type { ReactNode, RefObject, Dispatch, SetStateAction, FC } from 'react';
 import { useGlobalContext } from '../../../context/GlobalContext';
-import type { Job, Segment } from '../../../hooks/useJobArchive';
+import { useJobAudioCheck, segmentsFromJob } from '../../../hooks/useJobAudioCheck';
+import type { AudioIssues } from '../../../hooks/useJobAudioCheck';
+import type { Job } from '../../../hooks/useJobArchive';
 import { ttsApi } from '../../../services/ttsApi';
-import { serializeAudioUrl, filePathToHttpUrl } from '../../../utils/audio';
-import { API_BASE_URL } from '../../../services/apiClient';
+import { jobsApi } from '../../../services/jobsApi';
+import type { RelinkAudioResponse } from '../../../services/jobsApi';
+import { serializeSegmentAudio } from '../../../utils/audio';
 import type { GeneratedSegment, PreviewData } from '../../../types/generated';
 import { showToast } from '../../../utils/uiEvents';
 
@@ -118,6 +121,12 @@ interface SubtitleContextProps {
     setCurrentTaskId: (id: string | null) => void;
     cancelGeneration: (finalize?: boolean) => Promise<void>;
 
+    // Audio check
+    audioIssues: AudioIssues;
+    isCheckingAudio: boolean;
+    /** Checks the saved job's audio and recovers what is still on disk. `notify` reports the outcome. */
+    checkJobAudio: (jobId: number, notify?: boolean) => Promise<void>;
+
     // Callbacks
     loadJobSegments: (job: Job) => Promise<void>;
     saveJobDraft: (customNote?: string, customSegments?: SubtitleSegment[], customFilename?: string, silent?: boolean) => Promise<number | null>;
@@ -165,16 +174,10 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
     const segmentsRef = useRef<SubtitleSegment[]>([]);
 
     const setSubtitleSegments = useCallback((s: SubtitleSegment[] | ((prev: SubtitleSegment[]) => SubtitleSegment[])) => {
-        if (typeof s === 'function') {
-            setSubtitleSegmentsState(prev => {
-                const next = s(prev);
-                segmentsRef.current = next;
-                return next;
-            });
-        } else {
-            setSubtitleSegmentsState(s);
-            segmentsRef.current = s;
-        }
+        // Resolve against the ref so it is current before the next render.
+        const next = typeof s === 'function' ? s(segmentsRef.current) : s;
+        segmentsRef.current = next;
+        setSubtitleSegmentsState(next);
     }, []);
     const [showEditor, setShowEditor] = useState(false);
     const [showArchive, setShowArchive] = useState(false);
@@ -197,6 +200,9 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
             // New file upload logic could go here if needed
         }
     }, [subtitleFile, loadedJobId]);
+
+    const { audioIssues, isCheckingAudio, checkJobAudio, setCheckResult } =
+        useJobAudioCheck(loadedJobId, subtitleSegments, setSubtitleSegments);
 
     // --- Complex Callbacks ---
 
@@ -259,7 +265,8 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
                 const updated = await updateJob(loadedJobId, {
                     modified_segments: segmentsToSave.map(s => ({
                         ...s,
-                        audioUrl: serializeAudioUrl(s.audioUrl),
+                        audioUrl: serializeSegmentAudio(s),
+                        audioBase64: undefined,
                     })),
                     notes: customNote || 'Updated from UI',
                     language: selectedLanguage || undefined,
@@ -288,7 +295,8 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
             })),
             modified_segments: segmentsToSave.map(s => ({
                 ...s,
-                audioUrl: serializeAudioUrl(s.audioUrl),
+                audioUrl: serializeSegmentAudio(s),
+                audioBase64: undefined,
                 voice_id: s.voice_id || null,
                 model_name: s.model_name || null,
                 language: s.language || null,
@@ -312,32 +320,35 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
     }, [subtitleSegments, subtitleFile, groupByPunctuation, loadedJobId, updateJob, selectedLanguage, selectedVoiceId, selectedModel, voices, saveJobAction, setLoadedJobId, setSubtitleSegments]);
 
     /**
-     * Loads a specific job from the archive into the current context.
+     * Loads a specific job from the archive into the current context,
+     * re-attaching any audio still on disk that its segments lost.
      * 
-     * @param {any} job - The job object from the database (might be Lite).
+     * @param {Job} archivedJob - The job from the archive list (may be older than the DB).
      */
-    const loadJobSegments = useCallback(async (job: Job) => {
+    const loadSeqRef = useRef(0);
+    const loadJobSegments = useCallback(async (archivedJob: Job) => {
+        const seq = ++loadSeqRef.current;
+        let job = archivedJob;
+        let result: RelinkAudioResponse | null = null;
+        try {
+            result = await jobsApi.relinkAudio(archivedJob.id);
+            job = result.job;
+        } catch (err) {
+            console.error("Failed to relink job audio:", err);
+            if (seq === loadSeqRef.current) showToast('Could not check for saved audio files. Loading the job as listed.', 'error');
+        }
+        // Another job was picked while waiting.
+        if (seq !== loadSeqRef.current) return;
+
         setLoadedJobId(job.id);
+        setCheckResult(result);
+        // Any previous result belongs to another job.
+        setCurrentAudioUrl(null);
 
         // Use modified_segments as the primary source, ensuring audio fields are preserved.
         // audioUrl in the DB is now a relative file path (data/audio-rendering/...)
         // which we convert to an HTTP URL for playback.
-        const segments: SubtitleSegment[] = (job.modified_segments || job.subtitle_segments || []).map((s: Segment) => {
-            let audioUrl = s.audioUrl || null;
-
-            if (audioUrl && audioUrl.startsWith('data/audio-rendering/')) {
-                audioUrl = filePathToHttpUrl(audioUrl, API_BASE_URL);
-            }
-
-            return {
-                ...s,
-                audioUrl: audioUrl || undefined,
-                voice_id: s.voice_id,
-                model_name: s.model_name,
-                language: s.language,
-                isApproved: !!s.isApproved
-            };
-        });
+        const segments = segmentsFromJob(job);
         setSubtitleSegments(segments);
         setVoiceDescription(segments.find(s => s.voice_description)?.voice_description || '');
 
@@ -357,7 +368,10 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
         setSubtitleFile(pseudoFile);
 
         showToast(`Loaded job #${job.id}: ${job.original_filename}`, 'info');
-    }, [setLoadedJobId, setSubtitleFile, setSelectedVoiceId, setSelectedModel, setSelectedLanguage, setSubtitleSegments]);
+        if (result && result.relinked.length > 0) {
+            showToast(`Recovered ${result.relinked.length} saved audio segments. Check them in Review Audio.`, 'success');
+        }
+    }, [setCheckResult, setLoadedJobId, setSubtitleFile, setSelectedVoiceId, setSelectedModel, setSelectedLanguage, setSubtitleSegments]);
 
     const contextValue = useMemo(() => ({
         subtitleFile, setSubtitleFile,
@@ -386,6 +400,7 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
         updateItemProgress, recordStartTime, resetProgress,
         currentTaskId, setCurrentTaskId,
         cancelGeneration,
+        audioIssues, isCheckingAudio, checkJobAudio,
         loadJobSegments, saveJobDraft,
         updateJob
     }), [
@@ -426,6 +441,9 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
         resetProgress,
         currentTaskId,
         cancelGeneration,
+        audioIssues,
+        isCheckingAudio,
+        checkJobAudio,
         loadJobSegments,
         saveJobDraft,
         updateJob

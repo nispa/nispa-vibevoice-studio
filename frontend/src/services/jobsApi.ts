@@ -5,6 +5,13 @@ export interface JobsResponse {
     jobs: Job[];
 }
 
+export interface RelinkAudioResponse {
+    job: Job;
+    relinked: number[];
+    missing: number[];
+    silent: number[];
+}
+
 export const jobsApi = {
     list: (limit = 100, workflow_type?: string) => {
         const query = workflow_type ? `/api/jobs?limit=${limit}&workflow_type=${encodeURIComponent(workflow_type)}` : `/api/jobs?limit=${limit}`;
@@ -19,6 +26,10 @@ export const jobsApi = {
 
     update: (jobId: number, updateData: unknown) =>
         apiPostJson<Job>(`/api/jobs/${jobId}`, updateData),
+
+    /** Checks every segment's audio and re-attaches saved WAV files to segments that lost them. */
+    relinkAudio: (jobId: number) =>
+        apiPostJson<RelinkAudioResponse>(`/api/jobs/${jobId}/relink-audio`, {}),
 
     delete: (jobId: number) =>
         apiFetch(`/api/jobs/${jobId}`, { method: 'DELETE' }),

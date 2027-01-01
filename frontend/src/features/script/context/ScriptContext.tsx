@@ -1,8 +1,13 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { ReactNode } from 'react';
 import type { Job } from '../../../hooks/useJobArchive';
 import { useGlobalContext } from '../../../context/GlobalContext';
 import { API_BASE_URL } from '../../../services/apiClient';
+import { jobsApi } from '../../../services/jobsApi';
+import { useJobAudioCheck, segmentsFromJob, notifyAudioCheck } from '../../../hooks/useJobAudioCheck';
+import type { AudioIssues } from '../../../hooks/useJobAudioCheck';
+import type { SubtitleSegment } from '../../subtitle/context/SubtitleContext';
+import { showToast } from '../../../utils/uiEvents';
 
 /**
  * Represents a speaker identified in a script and their assigned voice.
@@ -58,6 +63,16 @@ interface ScriptContextProps {
     clearDraft: () => void;
     loadFromScriptJob: (job: Job) => void;
     hasDraft: boolean;
+
+    /** Generated job whose lines can be checked, reviewed and regenerated. */
+    loadedJob: { id: number; name: string } | null;
+    jobSegments: SubtitleSegment[];
+    setJobSegments: React.Dispatch<React.SetStateAction<SubtitleSegment[]>>;
+    /** Opens the saved lines of a job, recovering and checking their audio. */
+    openJobAudio: (jobId: number) => Promise<void>;
+    audioIssues: AudioIssues;
+    isCheckingAudio: boolean;
+    checkJobAudio: (jobId: number, notify?: boolean) => Promise<void>;
 }
 
 const ScriptContext = createContext<ScriptContextProps | undefined>(undefined);
@@ -96,6 +111,35 @@ export const ScriptProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         initialDraft.voiceDescription || ''
     );
     const [errorMsg, setErrorMsg] = useState('');
+
+    const [loadedJob, setLoadedJob] = useState<{ id: number; name: string } | null>(null);
+    const [jobSegments, setJobSegments] = useState<SubtitleSegment[]>([]);
+    const openSeqRef = useRef(0);
+    const { audioIssues, isCheckingAudio, checkJobAudio, setCheckResult } =
+        useJobAudioCheck(loadedJob?.id ?? null, jobSegments, setJobSegments, true);
+
+    const closeJobAudio = useCallback(() => {
+        openSeqRef.current++;
+        setLoadedJob(null);
+        setJobSegments([]);
+        setCheckResult(null);
+    }, [setCheckResult]);
+
+    const openJobAudio = useCallback(async (jobId: number) => {
+        closeJobAudio();
+        const seq = openSeqRef.current;
+        try {
+            const result = await jobsApi.relinkAudio(jobId);
+            if (seq !== openSeqRef.current) return; // another job was opened meanwhile
+            setLoadedJob({ id: result.job.id, name: result.job.original_filename });
+            setJobSegments(segmentsFromJob(result.job));
+            setCheckResult(result);
+            notifyAudioCheck(result);
+        } catch (err) {
+            console.error('Failed to open script job audio:', err);
+            if (seq === openSeqRef.current) showToast('Could not check the audio of this script job.', 'error');
+        }
+    }, [closeJobAudio, setCheckResult]);
 
     /**
      * Synchronizes detected speakers into the speakers list whenever 
@@ -141,23 +185,26 @@ export const ScriptProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         setSpeakers([{ id: '1', name: 'Speaker1', voiceId: '' }]);
         setDetectedSpeakers([]);
         setVoiceDescription('');
+        closeJobAudio();
         setAudioUrl?.(null);
         try {
             localStorage.removeItem(DRAFT_STORAGE_KEY);
         } catch (e) {
             console.warn('Failed to clear script draft from localStorage', e);
         }
-    }, [setAudioUrl]);
+    }, [closeJobAudio, setAudioUrl]);
 
     const loadFromScriptJob = useCallback((job: Job) => {
         let rawText = '';
         let speakerMap: Record<string, string> = {};
+        let description = job.modified_segments?.find(s => s.voice_description)?.voice_description || '';
 
         if (job.notes) {
             try {
                 const parsed = JSON.parse(job.notes);
                 rawText = parsed.raw_script || '';
                 speakerMap = parsed.speaker_voice_map || {};
+                description = parsed.voice_description || description;
             } catch {
                 // Ignore parse errors
             }
@@ -178,6 +225,7 @@ export const ScriptProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         if (job.language) {
             setSelectedLanguage(job.language);
         }
+        setVoiceDescription(description);
 
         if (Object.keys(speakerMap).length > 0) {
             const restoredSpeakers: Speaker[] = Object.entries(speakerMap).map(([name, voiceId]) => ({
@@ -192,11 +240,14 @@ export const ScriptProvider: React.FC<{ children: ReactNode }> = ({ children }) 
             const fullUrl = job.audio_url.startsWith('http')
                 ? job.audio_url
                 : `${API_BASE_URL}${job.audio_url}`;
-            setAudioUrl?.(fullUrl);
+            // A rebuilt final file keeps its name: the version avoids a cached copy.
+            setAudioUrl?.(`${fullUrl}?v=${encodeURIComponent(job.updated_at)}`);
         } else {
             setAudioUrl?.(null);
         }
-    }, [setAudioUrl]);
+
+        void openJobAudio(job.id);
+    }, [openJobAudio, setAudioUrl]);
 
     const hasDraft = scriptText.trim().length > 0;
 
@@ -211,7 +262,9 @@ export const ScriptProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         errorMsg, setErrorMsg,
         clearDraft,
         loadFromScriptJob,
-        hasDraft
+        hasDraft,
+        loadedJob, jobSegments, setJobSegments, openJobAudio,
+        audioIssues, isCheckingAudio, checkJobAudio
     }), [
         scriptFile,
         scriptText,
@@ -224,7 +277,13 @@ export const ScriptProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         errorMsg,
         clearDraft,
         loadFromScriptJob,
-        hasDraft
+        hasDraft,
+        loadedJob,
+        jobSegments,
+        openJobAudio,
+        audioIssues,
+        isCheckingAudio,
+        checkJobAudio
     ]);
 
     return (

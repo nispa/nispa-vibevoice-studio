@@ -19,7 +19,7 @@ export const useScriptGeneration = () => {
     const { 
         scriptFile, scriptText, speakers, 
         selectedModel, selectedLanguage, 
-        voiceDescription, setErrorMsg 
+        voiceDescription, setErrorMsg, openJobAudio
     } = useScriptContext();
     const { setIsProcessing, setAudioUrl, models, voices } = useGlobalContext();
 
@@ -155,7 +155,7 @@ export const useScriptGeneration = () => {
         }
 
         try {
-            const { task_id: taskId } = await ttsApi.submitScriptTask(formData);
+            const { task_id: taskId, job_id: jobId } = await ttsApi.submitScriptTask(formData);
             setCurrentTaskId(taskId);
 
             abortControllerRef.current = new AbortController();
@@ -203,6 +203,9 @@ export const useScriptGeneration = () => {
                     console.error('Failed to parse final SSE message:', e);
                 }
             }
+
+            // Load the saved lines and report the ones that failed.
+            if (jobId) void openJobAudio(jobId);
         } catch (err: unknown) {
             if (err instanceof Error && err.name === 'AbortError') {
                 console.log('Generation stream disconnected.');

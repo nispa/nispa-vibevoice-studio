@@ -21,6 +21,7 @@ const segments: SubtitleSegment[] = [
 
 describe('JobReviewModal regeneration', () => {
     const setAudioUrl = vi.fn();
+    const checkJobAudio = vi.fn().mockResolvedValue(undefined);
     const setCurrentAudioUrl = vi.fn();
     const updateJob = vi.fn().mockResolvedValue(undefined);
 
@@ -34,6 +35,8 @@ describe('JobReviewModal regeneration', () => {
             selectedLanguage: 'en',
             setCurrentAudioUrl,
             voiceDescription: '',
+            audioIssues: { missing: new Set(), silent: new Set() },
+            checkJobAudio,
         } as unknown as ReturnType<typeof useSubtitleContext>);
         vi.mocked(useGlobalContext).mockReturnValue({
             audioUrl: 'http://api/outputs/subtitle_voiceover_20261111.wav',
@@ -67,13 +70,52 @@ describe('JobReviewModal regeneration', () => {
         expect(setCurrentAudioUrl).toHaveBeenCalledWith(url);
     });
 
+    it('keeps the audio of the other segments when they only have a blob URL', async () => {
+        const mixed = [
+            segments[0],
+            { index: 2, start_ms: 1000, end_ms: 2000, text: 'Untouched', audioUrl: 'blob:http://api/x', audioBase64: 'QkJC' },
+            { index: 3, start_ms: 2000, end_ms: 3000, text: 'On disk', audioUrl: 'http://api/audio-files/job_5/3.wav?v=1' },
+        ] as SubtitleSegment[];
+        render(<JobReviewModal isOpen onClose={vi.fn()} jobId={5} jobName="job.srt" segments={mixed} />);
+
+        fireEvent.click(screen.getAllByTitle('Regenerate this segment')[0]);
+        await waitFor(() => expect(updateJob).toHaveBeenCalled());
+
+        const saved = updateJob.mock.calls[0][1].modified_segments as SubtitleSegment[];
+        expect(saved.map(s => s.audioUrl)).toEqual([
+            'data/audio-rendering/job_5/1.wav',
+            'data:audio/wav;base64,QkJC',
+            'data/audio-rendering/job_5/3.wav',
+        ]);
+    });
+
+    it('marks missing and silent segments and can list only those', async () => {
+        vi.mocked(useSubtitleContext).mockReturnValue({
+            ...vi.mocked(useSubtitleContext)(),
+            audioIssues: { missing: new Set([2]), silent: new Set([3]) },
+        } as unknown as ReturnType<typeof useSubtitleContext>);
+        const segs = [1, 2, 3].map(i => ({
+            ...segments[0], index: i, text: `line ${i}`, audioUrl: i === 2 ? undefined : segments[0].audioUrl,
+        }));
+        render(<JobReviewModal isOpen onClose={vi.fn()} jobId={5} jobName="job.srt" segments={segs} />);
+        expect(screen.getByText('Silent audio')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: /Problems \(2\)/ }));
+        expect(screen.queryByText(/line 1/)).not.toBeInTheDocument();
+        expect(screen.getByText('Missing audio')).toBeInTheDocument();
+
+        // A regenerated segment is checked again once saved.
+        fireEvent.click(screen.getAllByTitle('Regenerate this segment')[1]);
+        await waitFor(() => expect(checkJobAudio).toHaveBeenCalledWith(5));
+    });
+
     it('reports a rebuild failure without losing the regenerated segment', async () => {
         vi.mocked(ttsApi.rebuildFinalAudio).mockRejectedValue(new Error('disk full'));
         render(<JobReviewModal isOpen onClose={vi.fn()} jobId={5} jobName="job.srt" segments={segments} />);
 
         fireEvent.click(screen.getByTitle('Regenerate this segment'));
 
-        expect(await screen.findByText(/rebuilding the final voiceover failed: disk full/)).toBeInTheDocument();
+        expect(await screen.findByText(/final voiceover was not updated: disk full/)).toBeInTheDocument();
         expect(updateJob).toHaveBeenCalled();
         expect(setAudioUrl).not.toHaveBeenCalled();
     });

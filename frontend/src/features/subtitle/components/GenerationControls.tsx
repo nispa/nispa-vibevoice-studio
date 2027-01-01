@@ -1,9 +1,10 @@
 import React from 'react';
-import { Settings, Activity, Music, XCircle } from 'lucide-react';
+import { Settings, Activity, XCircle } from 'lucide-react';
 import VoiceSelector from '../../../components/ui/VoiceSelector';
 import ModelSelector from '../../../components/ui/ModelSelector';
 import LanguageSelector from '../../../components/ui/LanguageSelector';
 import { GenerationProgressDisplay } from './GenerationProgressDisplay';
+import { JobAudioActions } from '../../../components/JobAudioActions';
 import { useSubtitleContext } from '../context/SubtitleContext';
 import { useGlobalContext } from '../../../context/GlobalContext';
 import { useSubtitleGeneration } from '../hooks/useSubtitleGeneration';
@@ -38,7 +39,11 @@ export const GenerationControls: React.FC = () => {
         totalItems,
         currentItems,
         estimatedTime,
-        setShowReviewModal
+        setShowReviewModal,
+        loadedJobId,
+        audioIssues,
+        isCheckingAudio,
+        checkJobAudio
     } = useSubtitleContext();
 
     const {
@@ -117,7 +122,7 @@ export const GenerationControls: React.FC = () => {
             </div>
 
             {/* Action */}
-            <div className="pt-4 border-t border-slate-800 flex justify-end items-center gap-4">
+            <div className="pt-4 border-t border-slate-800 flex flex-wrap justify-end items-center gap-4">
                 <GenerationProgressDisplay 
                     current={currentItems}
                     total={totalItems}
@@ -143,16 +148,15 @@ export const GenerationControls: React.FC = () => {
                     </button>
                 )}
 
-                {subtitleSegments.some(s => s.audioUrl || s.audioBase64) && (
-                    <button
-                        onClick={() => setShowReviewModal(true)}
-                        disabled={isProcessing}
-                        className="px-6 py-2 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 rounded-lg text-sm font-bold transition-all flex items-center gap-2"
-                    >
-                        <Music size={18} />
-                        Review Audio ({subtitleSegments.filter(s => s.audioUrl || s.audioBase64).length})
-                    </button>
-                )}
+                <JobAudioActions
+                    jobId={loadedJobId}
+                    audioCount={subtitleSegments.filter(s => s.audioUrl || s.audioBase64).length}
+                    audioIssues={audioIssues}
+                    isCheckingAudio={isCheckingAudio}
+                    isProcessing={isProcessing}
+                    onCheck={checkJobAudio}
+                    onReview={() => setShowReviewModal(true)}
+                />
 
                 {isProcessing ? (
                     <button

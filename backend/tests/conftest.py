@@ -18,6 +18,18 @@ def make_silent_wav(duration_ms: int = 500) -> bytes:
     return buf.getvalue()
 
 
+@pytest.fixture(autouse=True)
+def isolated_storage(tmp_path_factory, monkeypatch):
+    """Keeps every test away from the user's real job archive and audio files."""
+    from core import audio_storage
+    from db import database
+
+    root = tmp_path_factory.mktemp("storage")
+    monkeypatch.setattr(database, "DB_PATH", root / "jobs.db")
+    monkeypatch.setattr(audio_storage, "AUDIO_RENDERING_ROOT", root / "audio-rendering")
+    database.init_db()
+
+
 @pytest.fixture
 def silent_wav():
     """Factory fixture: call with duration_ms to get silent WAV bytes."""

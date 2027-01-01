@@ -5,7 +5,7 @@ import io
 import base64
 import asyncio
 
-from db.models import JobCreate, JobUpdate, JobResponse, JobListResponse
+from db.models import JobCreate, JobUpdate, JobResponse, JobListResponse, JobRelinkResponse
 from db.database import (
     create_job, get_job, get_all_jobs, update_job,
     delete_job, update_job_status
@@ -13,6 +13,7 @@ from db.database import (
 from core.parser import SubtitleSegment
 from core.aligner import align_subtitles_audio
 from core.audio_storage import load_segment_audio, is_file_path
+from core.audio_check import check_segment
 
 router = APIRouter(prefix="/api/jobs")
 
@@ -99,12 +100,21 @@ async def finalize_job_audio(
             detail="No segments with valid audio found. Please generate audio for segments first."
         )
         
+    missing_count = len(segments) - len(segments_with_audio)
+    if persist and missing_count:
+        # The existing final file may be more complete than what can be rebuilt now.
+        raise HTTPException(
+            status_code=409,
+            detail=f"{missing_count} of {len(segments)} segments have no audio. "
+                   "Regenerate them to update the final voiceover."
+        )
+
     try:
         # Join audio segments
         if getattr(job, "workflow_type", "subtitle") == "script":
             from core.aligner import align_script_audio
             final_audio_bytes = await asyncio.to_thread(
-                align_script_audio, [wav for _, wav in segments_with_audio], output_format
+                align_script_audio, [wav for _, wav in segments_with_audio], output_format=output_format
             )
         else:
             final_audio_bytes = await asyncio.to_thread(
@@ -114,6 +124,8 @@ async def finalize_job_audio(
         filename = f"job_{job_id}_final.{output_format.lower()}"
         if persist:
             await asyncio.to_thread(_write_output_atomic, filename, final_audio_bytes)
+            # The archive must play the rebuilt file, not the one it replaces.
+            update_job_status(job_id, job.status, f"/outputs/{filename}")
             return {"audio_url": f"/outputs/{filename}", "format": output_format.lower()}
 
         media_type = "audio/mpeg" if output_format.lower() == "mp3" else "audio/wav"
@@ -125,6 +137,46 @@ async def finalize_job_audio(
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Finalization failed: {str(e)}")
+
+@router.post("/{job_id}/relink-audio", response_model=JobRelinkResponse)
+async def relink_job_audio(job_id: int):
+    """
+    Checks the audio of every segment and re-attaches WAV files already saved on
+    disk to segments that lost their reference. Reports missing and silent ones.
+    """
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+
+    def check_all():
+        return {
+            seg.index: (seg.audioUrl, *check_segment(job.original_filename, job_id, seg.index, seg.audioUrl))
+            for seg in job.modified_segments
+        }
+
+    checks = await asyncio.to_thread(check_all)
+
+    # Re-read after the analysis and do not await again, so this write cannot
+    # undo what a running task or the UI saved in the meantime.
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+
+    relinked: List[int] = []
+    for seg in job.modified_segments:
+        checked_url, usable_url, _ = checks.get(seg.index, (None, None, None))
+        if usable_url != checked_url and seg.audioUrl == checked_url:
+            seg.audioUrl = usable_url
+            relinked.append(seg.index)
+    if relinked:
+        job = update_job(job_id, JobUpdate(modified_segments=job.modified_segments))
+
+    return JobRelinkResponse(
+        job=job,
+        relinked=relinked,
+        missing=[i for i, (_, _, state) in checks.items() if state == "missing"],
+        silent=[i for i, (_, _, state) in checks.items() if state == "silent"],
+    )
 
 @router.get("/{job_id}/export-srt")
 async def export_job_srt(job_id: int):

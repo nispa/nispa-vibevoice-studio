@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Globe, Loader2, Info, Edit3, Save, Trash2, CheckCircle } from 'lucide-react';
 import { useSubtitleContext, TARGET_LANGUAGES } from '../context/SubtitleContext';
 import { useTranslationContext } from '../context/TranslationContext';
+import { serializeSegmentAudio } from '../../../utils/audio';
 
 import { ProgressBar } from '../../../components/ui/ProgressBar';
 
@@ -82,7 +83,11 @@ export const TranslationControls: React.FC = () => {
         setIsSaving(true);
         try {
             await updateJob(loadedJobId, {
-                modified_segments: subtitleSegments,
+                modified_segments: subtitleSegments.map(s => ({
+                    ...s,
+                    audioUrl: serializeSegmentAudio(s),
+                    audioBase64: undefined,
+                })),
                 notes: `Translated using ${selectedOllamaModel} to ${targetLanguage}`
             });
             alert("Translated segments saved to job archive!");

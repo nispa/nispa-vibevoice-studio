@@ -3,7 +3,6 @@ import { X, FileText, ArrowUpRight, Trash2, Volume2, Calendar, Users, Cpu, Play,
 import { useJobArchive } from '../../../../hooks/useJobArchive';
 import type { Job } from '../../../../hooks/useJobArchive';
 import { useScriptContext } from '../../context/ScriptContext';
-import { useGlobalContext } from '../../../../context/GlobalContext';
 import { API_BASE_URL } from '../../../../services/apiClient';
 
 interface ScriptArchiveModalProps {
@@ -26,7 +25,6 @@ export const ScriptArchiveModal: React.FC<ScriptArchiveModalProps> = ({
 }) => {
     const { jobs, loading, loadJobs, deleteJob } = useJobArchive('script');
     const { loadFromScriptJob } = useScriptContext();
-    const { setAudioUrl } = useGlobalContext();
     const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
 
     useEffect(() => {
@@ -39,14 +37,6 @@ export const ScriptArchiveModal: React.FC<ScriptArchiveModalProps> = ({
 
     const handleLoadScript = (job: Job) => {
         loadFromScriptJob(job);
-        if (job.audio_url) {
-            const fullUrl = job.audio_url.startsWith('http')
-                ? job.audio_url
-                : `${API_BASE_URL}${job.audio_url}`;
-            setAudioUrl(fullUrl);
-        } else {
-            setAudioUrl(null);
-        }
         onClose();
     };
 

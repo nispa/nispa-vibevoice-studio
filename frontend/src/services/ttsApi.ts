@@ -67,7 +67,7 @@ export const ttsApi = {
         }),
 
     submitScriptTask: (body: FormData) =>
-        apiPostForm<{ task_id: string }>('/api/tasks/generate', body),
+        apiPostForm<{ task_id: string; job_id?: number }>('/api/tasks/generate', body),
 
     trimAudio: (audioBase64: string, startSec: number, endSec: number) =>
         apiFetch('/api/system/trim-audio', {

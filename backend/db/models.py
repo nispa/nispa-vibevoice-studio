@@ -117,6 +117,21 @@ class JobResponse(BaseModel):
     status: str
     workflow_type: Optional[str] = "subtitle"
 
+class JobRelinkResponse(BaseModel):
+    """
+    Result of re-attaching saved WAV files to a job's segments.
+
+    Attributes:
+        job (JobResponse): The job after the relink.
+        relinked (List[int]): Indexes of the segments whose audio was re-attached.
+        missing (List[int]): Indexes of the segments without readable audio.
+        silent (List[int]): Indexes of the segments whose audio has no audible signal.
+    """
+    job: JobResponse
+    relinked: List[int]
+    missing: List[int]
+    silent: List[int]
+
 class JobLiteResponse(BaseModel):
     """
     Data model for a lightweight job response, excluding large subtitle segments.

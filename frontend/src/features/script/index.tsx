@@ -9,6 +9,9 @@ import { ScriptProvider, useScriptContext } from './context/ScriptContext';
 import { useScriptGeneration } from '../../hooks/useScriptGeneration';
 import ScriptInputArea from '../../components/script/ScriptInputArea';
 import { useGlobalContext } from '../../context/GlobalContext';
+import { JobAudioActions } from '../../components/JobAudioActions';
+import { JobReviewView } from '../subtitle/components/JobReviewModal';
+import { jobsApi } from '../../services/jobsApi';
 
 /**
  * Internal component for Script Mode.
@@ -28,8 +31,11 @@ function ScriptModeInner() {
         selectedModel, setSelectedModel, 
         selectedLanguage, setSelectedLanguage,
         voiceDescription, setVoiceDescription,
-        errorMsg
+        errorMsg,
+        loadedJob, jobSegments, setJobSegments,
+        audioIssues, isCheckingAudio, checkJobAudio
     } = useScriptContext();
+    const [showReviewModal, setShowReviewModal] = useState(false);
 
     const {
         showProgressModal, setShowProgressModal,
@@ -62,6 +68,31 @@ function ScriptModeInner() {
                 isOpen={showArchiveModal}
                 onClose={() => setShowArchiveModal(false)}
             />
+
+            {loadedJob && (
+                <JobReviewView
+                    isOpen={showReviewModal}
+                    onClose={() => setShowReviewModal(false)}
+                    jobId={loadedJob.id}
+                    jobName={loadedJob.name}
+                    segments={jobSegments}
+                    source={{
+                        setSegments: setJobSegments,
+                        saveSegments: async (id, modified_segments) => {
+                            const res = await jobsApi.put(id, { modified_segments });
+                            if (!res.ok) throw new Error(`Save failed (${res.status})`);
+                        },
+                        // Every line stores its own voice, model and language.
+                        voiceId: '',
+                        model: selectedModel,
+                        language: selectedLanguage,
+                        voiceDescription,
+                        audioIssues,
+                        checkJobAudio,
+                        segmentLabel: seg => seg.original_text || 'Speaker',
+                    }}
+                />
+            )}
 
             {/* SECTION 1: INPUT STAGE */}
             <div className="space-y-4">
@@ -142,7 +173,22 @@ function ScriptModeInner() {
                             </div>
                         )}
 
-                        <div className="flex justify-end pt-4 border-t border-slate-700/30">
+                        <div className="flex flex-wrap items-center gap-4 justify-end pt-4 border-t border-slate-700/30">
+                            {loadedJob && (
+                                <>
+                                    <span className="text-xs text-slate-400">Script job #{loadedJob.id}</span>
+                                    <JobAudioActions
+                                        jobId={loadedJob.id}
+                                        audioCount={jobSegments.filter(s => s.audioUrl).length}
+                                        audioIssues={audioIssues}
+                                        isCheckingAudio={isCheckingAudio}
+                                        isProcessing={isProcessing}
+                                        onCheck={checkJobAudio}
+                                        onReview={() => setShowReviewModal(true)}
+                                        alwaysReview
+                                    />
+                                </>
+                            )}
                             <button
                                 onClick={isProcessing ? () => setShowProgressModal(true) : handleGenerate}
                                 disabled={(!isProcessing && !hasInput) || speakers.length === 0}

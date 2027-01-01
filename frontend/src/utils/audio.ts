@@ -51,6 +51,17 @@ export function serializeAudioUrl(url: string | undefined | null): string | null
 }
 
 /**
+ * DB-safe audio reference for a segment. A blob: URL only lives in this browser
+ * tab, so its audio is embedded from `audioBase64` instead of being dropped.
+ */
+export function serializeSegmentAudio(seg: { audioUrl?: string | null; audioBase64?: string | null }): string | null {
+    if (seg.audioBase64 && (!seg.audioUrl || seg.audioUrl.startsWith('blob:'))) {
+        return `data:audio/wav;base64,${seg.audioBase64}`;
+    }
+    return serializeAudioUrl(seg.audioUrl);
+}
+
+/**
  * Converts a relative file path stored in the DB to an HTTP URL for playback.
  * - `data/audio-rendering/...` → `{apiBaseUrl}/audio-files/...`
  * - Anything else → returned as-is

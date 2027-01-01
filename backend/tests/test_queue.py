@@ -157,6 +157,7 @@ async def test_worker_records_segments_with_metadata():
             "segment_index": 1,
             "segment_text": "Hello world",
             "segment_audio_b64": "UklGRg==",
+            "segment_audio_path": "data/audio-rendering/job_1/1.wav",
             "voice_id": "Alice (en-emma)",
             "speaker": "Alice",
             "model_name": "qwen3-tts-1.7b",
@@ -174,6 +175,7 @@ async def test_worker_records_segments_with_metadata():
     assert segments[0]["index"] == 1
     assert segments[0]["text"] == "Hello world"
     assert segments[0]["audio_b64"] == "UklGRg=="
+    assert segments[0]["audio_path"] == "data/audio-rendering/job_1/1.wav"
     assert segments[0]["voice_id"] == "Alice (en-emma)"
     assert segments[0]["speaker"] == "Alice"
     assert segments[0]["model_name"] == "qwen3-tts-1.7b"

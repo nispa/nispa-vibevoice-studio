@@ -4,7 +4,7 @@ import type { SubtitleSegment } from '../context/SubtitleContext';
 import { useGlobalContext } from '../../../context/GlobalContext';
 import { ttsApi } from '../../../services/ttsApi';
 import { API_BASE_URL } from '../../../services/apiClient';
-import { base64ToBlobUrl } from '../../../utils/audio';
+import { base64ToBlobUrl, filePathToHttpUrl } from '../../../utils/audio';
 import { showConfirm } from '../../../utils/uiEvents';
 import type { SseMessage, SseNewSegment } from '../../../types/sse';
 import type { GeneratedSegment } from '../../../types/generated';
@@ -42,6 +42,7 @@ export const useSubtitleGeneration = () => {
         subtitleSegments,
         setSubtitleSegments,
         saveJobDraft,
+        checkJobAudio,
         setGenerationProgress: setProgress,
         setGeneratedSegments,
         setCurrentTaskId,
@@ -72,8 +73,9 @@ export const useSubtitleGeneration = () => {
 
     /**
      * Subscribes to SSE progress stream for an active task.
+     * With a `jobId` the backend persists the segments itself.
      */
-    const subscribeToTaskStream = React.useCallback((taskId: string) => {
+    const subscribeToTaskStream = React.useCallback((taskId: string, jobId: number | null) => {
         if (eventSourceRef.current) {
             eventSourceRef.current.close();
         }
@@ -103,13 +105,18 @@ export const useSubtitleGeneration = () => {
 
                     setSubtitleSegments((prev: SubtitleSegment[]) => {
                         const updated = [...prev];
-                        newPreviewSegments.forEach((newSeg: GeneratedSegment) => {
+                        newPreviewSegments.forEach((newSeg: GeneratedSegment, i: number) => {
+                            // Reference the saved WAV: later saves of these segments
+                            // must not lose it, as they would with a blob: URL.
+                            const audioPath = data.new_segments?.[i].audio_path;
                             const idx = updated.findIndex(s => s.index === newSeg.index);
                             if (idx !== -1) {
                                 updated[idx] = { 
                                     ...updated[idx], 
-                                    audioUrl: newSeg.audioUrl,
-                                    audioBase64: newSeg.audioBase64,
+                                    audioUrl: audioPath
+                                        ? `${filePathToHttpUrl(audioPath, API_BASE_URL)}?v=${Date.now()}`
+                                        : newSeg.audioUrl,
+                                    audioBase64: audioPath ? undefined : newSeg.audioBase64,
                                     voice_id: newSeg.voice_id,
                                     model_name: newSeg.model_name,
                                     voice_description: newSeg.voice_description,
@@ -142,8 +149,12 @@ export const useSubtitleGeneration = () => {
                 setIsProcessing(false);
                 addLog('✓ Generation finished.');
 
-                if (subtitleSegments.length > 0) {
-                    saveJobDraft('Completed generation', subtitleSegments, subtitleFile?.name);
+                // For a saved job the DB is already up to date: saving from here
+                // would overwrite it with the segments captured before generation.
+                if (jobId === null) {
+                    saveJobDraft('Completed generation', undefined, subtitleFile?.name, true);
+                } else {
+                    checkJobAudio(jobId, true);
                 }
 
                 setTimeout(() => {
@@ -172,6 +183,7 @@ export const useSubtitleGeneration = () => {
         };
     }, [
         addLog,
+        checkJobAudio,
         clearPersistedTask,
         recordStartTime,
         saveJobDraft,
@@ -185,7 +197,6 @@ export const useSubtitleGeneration = () => {
         setShowReviewModal,
         setSubtitleSegments,
         subtitleFile?.name,
-        subtitleSegments,
         updateItemProgress
     ]);
 
@@ -196,7 +207,8 @@ export const useSubtitleGeneration = () => {
         setCurrentTaskId(taskId);
         setShowLogsModal(true);
         addLog(`Reconnecting to task ${taskId}...`);
-        subscribeToTaskStream(taskId);
+        const savedJobId = Number(sessionStorage.getItem('nispa_job_id'));
+        subscribeToTaskStream(taskId, savedJobId || null);
     }, [addLog, setCurrentTaskId, setIsProcessing, setShowLogsModal, subscribeToTaskStream]);
 
     /** On mount: check if active task exists in backend and reconnect */
@@ -246,6 +258,8 @@ export const useSubtitleGeneration = () => {
             }
         }
 
+        let segmentsToGenerate = subtitleSegments;
+
         // Confirm overwrite if audio already exists
         if (currentAudioUrl) {
             const confirmOverwrite = await showConfirm({
@@ -255,6 +269,11 @@ export const useSubtitleGeneration = () => {
                 cancelLabel: 'Cancel',
             });
             if (!confirmOverwrite) return;
+
+            // The backend skips segments that already have audio, so a full
+            // replacement must start without it.
+            segmentsToGenerate = subtitleSegments.map(s => ({ ...s, audioUrl: undefined, audioBase64: undefined }));
+            setSubtitleSegments(segmentsToGenerate);
         }
 
         setErrorMsg('');
@@ -278,8 +297,8 @@ export const useSubtitleGeneration = () => {
 
         if (currentJobId) {
             formData.append('job_id', currentJobId.toString());
-        } else if (subtitleSegments && subtitleSegments.length > 0) {
-            const strippedSegments = subtitleSegments.map(s => {
+        } else if (segmentsToGenerate.length > 0) {
+            const strippedSegments = segmentsToGenerate.map(s => {
                 const rest = { ...s };
                 delete rest.audioBase64;
                 return rest;
@@ -306,7 +325,7 @@ export const useSubtitleGeneration = () => {
             persistActiveTask(task_id, currentJobId);
             addLog(`Task created: ${task_id}. Waiting for progress...`);
 
-            subscribeToTaskStream(task_id);
+            subscribeToTaskStream(task_id, currentJobId);
         } catch (err: unknown) {
             const errorMessage = err instanceof Error ? err.message : 'An unexpected error occurred.';
             setErrorMsg(errorMessage);

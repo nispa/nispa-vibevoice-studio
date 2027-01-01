@@ -53,6 +53,7 @@ async def create_subtitle_task(
                     for seg in job_record.modified_segments:
                         # Extract audio bytes if present
                         audio_bytes = None
+                        audio_path = None
                         if getattr(seg, 'audioBase64', None):
                             try:
                                 audio_bytes = base64.b64decode(seg.audioBase64)
@@ -68,6 +69,7 @@ async def create_subtitle_task(
                             elif is_file_path(url):
                                 try:
                                     audio_bytes = load_segment_audio(url)
+                                    audio_path = url
                                 except:
                                     pass
                                 
@@ -78,7 +80,8 @@ async def create_subtitle_task(
                                 end_time_ms=getattr(seg, "end_ms", 0),
                                 text=getattr(seg, "text", "")
                             ),
-                            "audio_bytes": audio_bytes
+                            "audio_bytes": audio_bytes,
+                            "audio_path": audio_path
                         })
             except Exception as e:
                 print(f"[Tasks] Warning: Failed to load from DB for job_id {job_id}: {e}")
@@ -332,6 +335,10 @@ async def create_subtitle_task(
                 # Encode individual segment for preview
                 seg_audio_b64 = base64.b64encode(wav_bytes).decode('utf-8')
 
+                # On-disk path of this segment, sent to the UI so it can keep a
+                # persistent reference instead of a browser-only blob URL.
+                segment_audio_path = item.get("audio_path")
+
                 # Accumulate DB changes — file save per-segment, DB write deferred
                 if job_id and not item["audio_bytes"] and job_record:
                     try:
@@ -346,6 +353,7 @@ async def create_subtitle_task(
                             db_segments_by_index[seg.index]["voice_description"] = voice_description or None
                             db_segments_by_index[seg.index]["language"] = language
                             batch_had_new_audio = True
+                            segment_audio_path = audio_path
                     except Exception as db_e:
                         print(f"[DB] ✗ Failed to save audio file for segment {seg.index}: {db_e}")
 
@@ -361,6 +369,7 @@ async def create_subtitle_task(
                     "segment_index": seg.index,
                     "segment_text": seg.text,
                     "segment_audio_b64": seg_audio_b64,
+                    "segment_audio_path": segment_audio_path,
                     "voice_id": voice_id,
                     "model_name": model_name,
                     "voice_description": voice_description or None,
@@ -469,6 +478,7 @@ async def create_generation_task(
             original_text=line.speaker,  # Store speaker name in original_text
             voice_id=v_id,
             model_name=model_name,
+            voice_description=voice_description or None,
             language=language or "en"
         ))
 
@@ -487,6 +497,7 @@ async def create_generation_task(
             "speaker_voice_map": speaker_voice_map_dict,
             "raw_script": content_str,
             "detected_speakers": unique_speakers,
+            "voice_description": voice_description or None,
         })
     )
     job = create_job(job_create)
@@ -499,6 +510,36 @@ async def create_generation_task(
 
         total_items = len(script_lines)
         lines_with_audio = [None] * total_items
+
+        def _line_completed(k: int, wav_bytes: bytes) -> dict:
+            """Stores a generated line on disk and returns its progress update."""
+            line = script_lines[k]
+            line_voice = speaker_voice_map_dict.get(line.speaker)
+            lines_with_audio[k] = wav_bytes
+            try:
+                segments_data[k].audioUrl = save_segment_audio(job.original_filename, job_id, k + 1, wav_bytes)
+            except OSError as se:
+                print(f"[Tasks] Warning: could not save audio of script line {k + 1}: {se}")
+
+            text = line.text.strip()
+            snippet = text if len(text) <= 45 else text[:42] + "..."
+            progress = min(99, int(((k + 1) / total_items) * 100))
+            queue_manager.update_task(task_id, progress=progress)
+            return {
+                "progress": progress,
+                "total_items": total_items,
+                "current_item": k + 1,
+                "segment_index": k + 1,
+                "segment_text": line.text,
+                "segment_audio_b64": base64.b64encode(wav_bytes).decode('utf-8'),
+                "segment_audio_path": segments_data[k].audioUrl,
+                "speaker": line.speaker,
+                "voice_id": line_voice,
+                "model_name": model_name,
+                "voice_description": voice_description or None,
+                "language": language,
+                "message": f"✓ Line #{k + 1} [{line.speaker} • {line_voice}] completed: \"{snippet}\""
+            }
 
         def _gen_batch_size() -> int:
             user_override = config_manager.settings.get("tts", {}).get("batch_overrides", {}).get(model_name)
@@ -568,35 +609,7 @@ async def create_generation_task(
                     tts_engine.synthesize_batch, batch_texts, model_name, None, voice_id, voice_description, language
                 )
                 for k, wav_bytes in zip(batch_indices, wav_list):
-                    lines_with_audio[k] = wav_bytes
-                    try:
-                        seg_path = save_segment_audio(f"script_{job_id}", k + 1, wav_bytes)
-                        segments_data[k].audioUrl = seg_path
-                    except Exception as se:
-                        print(f"[Tasks] Warning saving script segment audio: {se}")
-
-                    seg_audio_b64 = base64.b64encode(wav_bytes).decode('utf-8')
-                    line = script_lines[k]
-                    line_text = line.text.strip()
-                    line_snippet = line_text if len(line_text) <= 45 else line_text[:42] + "..."
-                    after_progress = int(((k + 1) / total_items) * 100)
-                    if after_progress >= 100:
-                        after_progress = 99
-                    queue_manager.update_task(task_id, progress=after_progress)
-
-                    yield {
-                        "progress": after_progress,
-                        "total_items": total_items,
-                        "current_item": k + 1,
-                        "segment_index": k + 1,
-                        "segment_text": line.text,
-                        "segment_audio_b64": seg_audio_b64,
-                        "speaker": line.speaker,
-                        "voice_id": voice_id,
-                        "model_name": model_name,
-                        "language": language,
-                        "message": f"✓ Line #{k + 1} [{line.speaker} • {voice_id}] completed: \"{line_snippet}\""
-                    }
+                    yield _line_completed(k, wav_bytes)
             except Exception as e:
                 print(f"[TTS] generation_job batch failed, falling back to sequential: {e}")
                 last_synthesis_error = str(e)
@@ -615,32 +628,7 @@ async def create_generation_task(
                         wav_bytes = await asyncio.to_thread(
                             tts_engine.synthesize, script_lines[k].text, model_name, None, voice_id, voice_description, language
                         )
-                        lines_with_audio[k] = wav_bytes
-                        try:
-                            seg_path = save_segment_audio(f"script_{job_id}", k + 1, wav_bytes)
-                            segments_data[k].audioUrl = seg_path
-                        except Exception as se:
-                            pass
-
-                        seg_audio_b64 = base64.b64encode(wav_bytes).decode('utf-8')
-                        after_progress = int(((k + 1) / total_items) * 100)
-                        if after_progress >= 100:
-                            after_progress = 99
-                        queue_manager.update_task(task_id, progress=after_progress)
-
-                        yield {
-                            "progress": after_progress,
-                            "total_items": total_items,
-                            "current_item": k + 1,
-                            "segment_index": k + 1,
-                            "segment_text": line.text,
-                            "segment_audio_b64": seg_audio_b64,
-                            "speaker": line.speaker,
-                            "voice_id": voice_id,
-                            "model_name": model_name,
-                            "language": language,
-                            "message": f"✓ Line #{k + 1} [{line.speaker} • {voice_id}] completed: \"{line_snippet}\""
-                        }
+                        yield _line_completed(k, wav_bytes)
                     except Exception as inner_e:
                         print(f"[TTS] Sequential fallback failed for line {k}: {inner_e}")
                         failed_lines_count += 1
@@ -653,6 +641,12 @@ async def create_generation_task(
             after_progress = int(((batch_indices[-1] + 1) / total_items) * 100)
             if after_progress >= 100: after_progress = 99
             queue_manager.update_task(task_id, progress=after_progress)
+
+            # Save after every batch, so a crash or a cancel keeps the finished lines.
+            try:
+                update_job(job_id, JobUpdate(modified_segments=segments_data))
+            except Exception as je:
+                print(f"[Tasks] Warning: could not save script progress: {je}")
             i = batch_indices[-1] + 1
 
         if failed_lines_count == len(script_lines):

@@ -1,13 +1,14 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { X, CheckCircle2, Download, Loader2, Music, FileText, AlertCircle, RefreshCw, Scissors } from 'lucide-react';
+import { X, CheckCircle2, Download, Loader2, Music, FileText, AlertCircle, AlertTriangle, RefreshCw, Scissors, VolumeX } from 'lucide-react';
 import { AudioWaveformPlayer } from '../../../components/ui/AudioWaveformPlayer';
 import { AudioTrimmer } from '../../../components/ui/AudioTrimmer';
 import { useSubtitleContext } from '../context/SubtitleContext';
 import { useGlobalContext } from '../../../context/GlobalContext';
 import type { SubtitleSegment } from '../context/SubtitleContext';
+import type { AudioIssues } from '../../../hooks/useJobAudioCheck';
 import { ttsApi } from '../../../services/ttsApi';
 import { API_BASE_URL } from '../../../services/apiClient';
-import { serializeAudioUrl, filePathToHttpUrl } from '../../../utils/audio';
+import { serializeSegmentAudio, filePathToHttpUrl } from '../../../utils/audio';
 
 interface JobReviewModalProps {
     isOpen: boolean;
@@ -17,18 +18,61 @@ interface JobReviewModalProps {
     segments: SubtitleSegment[];
 }
 
-export const JobReviewModal: React.FC<JobReviewModalProps> = ({ 
+/** Where the reviewed job lives: its state, its saves and the fallback voice settings. */
+export interface JobReviewSource {
+    setSegments: (segments: SubtitleSegment[]) => void;
+    /** Must reject when the save fails. */
+    saveSegments: (jobId: number, segments: unknown[]) => Promise<unknown>;
+    voiceId: string;
+    model: string;
+    language: string;
+    voiceDescription: string;
+    onFinalAudioUrl?: (url: string) => void;
+    audioIssues: AudioIssues;
+    checkJobAudio: (jobId: number) => Promise<void>;
+    /** Replaces the time range, for jobs without timing. */
+    segmentLabel?: (segment: SubtitleSegment) => string;
+}
+
+/** Review of the job open in Subtitle Mode. */
+export const JobReviewModal: React.FC<JobReviewModalProps> = (props) => {
+    const ctx = useSubtitleContext();
+    return (
+        <JobReviewView
+            {...props}
+            source={{
+                setSegments: ctx.setSubtitleSegments,
+                saveSegments: async (id, modified_segments) => {
+                    // updateJob reports a failed request with null.
+                    if (await ctx.updateJob(id, { modified_segments }) === null) throw new Error('Job not saved');
+                },
+                voiceId: ctx.selectedVoiceId,
+                model: ctx.selectedModel,
+                language: ctx.selectedLanguage,
+                voiceDescription: ctx.voiceDescription,
+                onFinalAudioUrl: ctx.setCurrentAudioUrl,
+                audioIssues: ctx.audioIssues,
+                checkJobAudio: ctx.checkJobAudio,
+            }}
+        />
+    );
+};
+
+/** Lists the segments of a job to listen to, regenerate, trim and export. */
+export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSource }> = ({ 
     isOpen, 
     onClose, 
     jobId, 
     jobName,
-    segments 
+    segments,
+    source
 }) => {
     const [isFinalizing, setIsFinalizing] = useState(false);
     const [regeneratingIds, setRegeneratingIds] = useState<Record<number, boolean>>({});
     const [trimmingId, setTrimmingId] = useState<number | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [currentPage, setCurrentPage] = useState(1);
+    const [requestedPage, setCurrentPage] = useState(1);
+    const [onlyIssues, setOnlyIssues] = useState(false);
     const [filterGenerated, setFilterGenerated] = useState(true);
     const itemsPerPage = 10;
     
@@ -36,9 +80,9 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
     const rebuildSeqRef = useRef(0);
 
     const {
-        setSubtitleSegments, updateJob, selectedVoiceId, selectedModel, selectedLanguage,
-        setCurrentAudioUrl, voiceDescription,
-    } = useSubtitleContext();
+        setSegments, saveSegments, voiceId: selectedVoiceId, model: selectedModel, language: selectedLanguage,
+        onFinalAudioUrl, voiceDescription, audioIssues, checkJobAudio, segmentLabel,
+    } = source;
     const { audioUrl: finalAudioUrl, setAudioUrl } = useGlobalContext();
 
     // Latest segments, updated synchronously on every local edit. Concurrent
@@ -53,10 +97,17 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
     // in order and the final file always reflects the last saved state.
     const persistChainRef = useRef<Promise<void>>(Promise.resolve());
 
+    // Job on screen: a result that arrives after switching job must not touch the new one.
+    const currentJobIdRef = useRef<number | null>(jobId);
+    useEffect(() => {
+        currentJobIdRef.current = jobId;
+        return () => { currentJobIdRef.current = null; };
+    }, [jobId]);
+
     const applySegmentPatch = (index: number, patch: Partial<SubtitleSegment>) => {
         const next = latestSegmentsRef.current.map(s => (s.index === index ? { ...s, ...patch } : s));
         latestSegmentsRef.current = next;
-        setSubtitleSegments(next);
+        setSegments(next);
     };
 
     /**
@@ -74,10 +125,10 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
             // Cache-busting query: the file name is stable, so the player must see a new src.
             const url = `${API_BASE_URL}${audio_url}?v=${Date.now()}`;
             setAudioUrl(url);
-            setCurrentAudioUrl(url);
+            onFinalAudioUrl?.(url);
         } catch (e: unknown) {
             if (seq !== rebuildSeqRef.current) return;
-            setError(`Segment saved, but rebuilding the final voiceover failed: ${e instanceof Error ? e.message : String(e)}`);
+            setError(`Segment saved, but the final voiceover was not updated: ${e instanceof Error ? e.message : String(e)}`);
         } finally {
             if (seq === rebuildSeqRef.current) setIsRebuilding(false);
         }
@@ -94,11 +145,15 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
         const saved = persistChainRef.current.then(async () => {
             const dbSegments = latestSegmentsRef.current.map(s => ({
                 ...s,
-                audioUrl: serializeAudioUrl(s.audioUrl),
+                audioUrl: serializeSegmentAudio(s),
+                audioBase64: undefined,
             }));
-            await updateJob(id, { modified_segments: dbSegments });
+            await saveSegments(id, dbSegments);
         });
-        persistChainRef.current = saved.then(() => rebuildFinalAudio(id)).catch(() => undefined);
+        persistChainRef.current = saved.then(async () => {
+            await checkJobAudio(id);
+            await rebuildFinalAudio(id);
+        }).catch(() => undefined);
         return saved;
     };
 
@@ -129,13 +184,20 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
         }
     };
 
+    const issueCount = audioIssues.missing.size + audioIssues.silent.size;
+    // Once every problem is fixed, go back to the normal list.
+    const showingIssues = onlyIssues && issueCount > 0;
+
     // Filter segments based on toggle
-    const filteredSegments = filterGenerated 
+    const filteredSegments = showingIssues
+        ? segments.filter(s => audioIssues.missing.has(s.index) || audioIssues.silent.has(s.index))
+        : filterGenerated && segments.some(s => s.audioUrl || s.audioBase64)
         ? segments.filter(s => s.audioUrl || s.audioBase64)
         : segments;
 
     // Calculate pagination
     const totalPages = Math.max(1, Math.ceil(filteredSegments.length / itemsPerPage));
+    const currentPage = Math.min(requestedPage, totalPages);
     const paginatedSegments = filteredSegments.slice(
         (currentPage - 1) * itemsPerPage, 
         currentPage * itemsPerPage
@@ -143,7 +205,9 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
 
     // Reset page if filter changes
     const handleToggleFilter = () => {
-        setFilterGenerated(!filterGenerated);
+        // From the problems view, this button goes back to the normal list.
+        if (showingIssues) setOnlyIssues(false);
+        else setFilterGenerated(!filterGenerated);
         setCurrentPage(1);
     };
 
@@ -180,6 +244,8 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
             }
 
             const data = await ttsApi.generateSegment(fd);
+            // The WAV is already on disk, so reopening that job picks it up.
+            if (currentJobIdRef.current !== jobId) return;
 
             // Prefer file path (stored on disk); fall back to base64 for immediate playback
             const newAudioUrl = data.audio_path
@@ -258,6 +324,19 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
                     </div>
                     
                     <div className="flex items-center gap-3">
+                        {issueCount > 0 && (
+                            <button
+                                onClick={() => { setOnlyIssues(!showingIssues); setCurrentPage(1); }}
+                                aria-pressed={showingIssues}
+                                className={`px-3 py-1.5 flex items-center gap-1 rounded-lg text-[10px] font-bold uppercase transition-all border ${
+                                    showingIssues
+                                    ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                                    : 'bg-slate-800 border-slate-700 text-amber-400'
+                                }`}
+                            >
+                                <AlertTriangle size={12} /> Problems ({issueCount})
+                            </button>
+                        )}
                         <button
                             onClick={handleToggleFilter}
                             className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase transition-all border ${
@@ -291,7 +370,7 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
                             <div className="flex items-center gap-2 bg-slate-800/50 p-2 rounded-xl border border-slate-700/50">
                                 <button 
                                     disabled={currentPage === 1}
-                                    onClick={() => setCurrentPage(prev => prev - 1)}
+                                    onClick={() => setCurrentPage(currentPage - 1)}
                                     className="p-1.5 hover:bg-slate-700 disabled:opacity-30 rounded-lg transition"
                                 >
                                     <Music size={16} className="rotate-180" />
@@ -301,7 +380,7 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
                                 </span>
                                 <button 
                                     disabled={currentPage === totalPages}
-                                    onClick={() => setCurrentPage(prev => prev + 1)}
+                                    onClick={() => setCurrentPage(currentPage + 1)}
                                     className="p-1.5 hover:bg-slate-700 disabled:opacity-30 rounded-lg transition"
                                 >
                                     <Music size={16} />
@@ -322,8 +401,20 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
                                         #{seg.index}
                                     </span>
                                     <span className="text-[10px] font-mono text-slate-500">
-                                        {Math.floor(seg.start_ms / 1000)}s → {Math.floor(seg.end_ms / 1000)}s
+                                        {segmentLabel
+                                            ? segmentLabel(seg)
+                                            : `${Math.floor(seg.start_ms / 1000)}s → ${Math.floor(seg.end_ms / 1000)}s`}
                                     </span>
+                                    {audioIssues.missing.has(seg.index) && (
+                                        <span className="flex items-center gap-1 text-[10px] font-bold text-rose-300 bg-rose-500/10 border border-rose-500/30 px-2 py-0.5 rounded-full">
+                                            <AlertTriangle size={10} /> Missing audio
+                                        </span>
+                                    )}
+                                    {audioIssues.silent.has(seg.index) && (
+                                        <span className="flex items-center gap-1 text-[10px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-full">
+                                            <VolumeX size={10} /> Silent audio
+                                        </span>
+                                    )}
                                     {(seg.voice_id || seg.model_name) && (
                                         <span className="text-[10px] text-indigo-400/70 border border-indigo-500/20 px-2 py-0.5 rounded-full ml-auto">
                                             {seg.model_name || 'TTS'} • {seg.voice_id?.split('-').pop() || 'Voice'}
@@ -397,7 +488,7 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
                             <button 
                                 disabled={currentPage === 1}
                                 onClick={() => {
-                                    setCurrentPage(prev => prev - 1);
+                                    setCurrentPage(currentPage - 1);
                                     document.querySelector('.overflow-y-auto')?.scrollTo(0, 0);
                                 }}
                                 className="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded-xl transition text-xs font-bold"
@@ -410,7 +501,7 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = ({
                             <button 
                                 disabled={currentPage === totalPages}
                                 onClick={() => {
-                                    setCurrentPage(prev => prev + 1);
+                                    setCurrentPage(currentPage + 1);
                                     document.querySelector('.overflow-y-auto')?.scrollTo(0, 0);
                                 }}
                                 className="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded-xl transition text-xs font-bold"

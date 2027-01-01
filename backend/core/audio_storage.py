@@ -46,6 +46,16 @@ def save_segment_audio(original_filename: str, job_id: int, segment_index: int, 
     return f"data/audio-rendering/{folder}/{filename}"
 
 
+def find_segment_audio(original_filename: str, job_id: int, segment_index: int) -> Optional[str]:
+    """Path relativo del WAV già salvato per un segmento, o None se assente o vuoto."""
+    folder = get_job_folder(original_filename, job_id)
+    wav = AUDIO_RENDERING_ROOT / folder / f"{int(segment_index)}.wav"
+    # 44 byte = solo header WAV, nessun campione
+    if not wav.is_file() or wav.stat().st_size <= 44:
+        return None
+    return f"data/audio-rendering/{folder}/{wav.name}"
+
+
 def load_segment_audio(rel_path: str) -> bytes:
     """
     Carica i byte audio da un path relativo (dalla repo root).
