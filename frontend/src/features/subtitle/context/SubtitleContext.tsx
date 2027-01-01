@@ -12,6 +12,9 @@ import { ttsApi } from '../../../services/ttsApi';
 import { jobsApi } from '../../../services/jobsApi';
 import type { RelinkAudioResponse } from '../../../services/jobsApi';
 import { serializeSegmentAudio } from '../../../utils/audio';
+import { useJobSpeed } from '../../../hooks/useJobSpeed';
+import type { Direction } from '../../../types/direction';
+import type { SegmentTiming, SpeechSpeed } from '../../../types/speed';
 import type { GeneratedSegment, PreviewData } from '../../../types/generated';
 import { showToast } from '../../../utils/uiEvents';
 
@@ -34,6 +37,8 @@ export interface SubtitleSegment {
     voice_description?: string | null;
     language?: string;
     isApproved?: boolean;
+    speed?: SpeechSpeed | null;
+    direction?: Direction | null;
     duration_sec?: number;
 }
 
@@ -124,6 +129,18 @@ interface SubtitleContextProps {
     // Audio check
     audioIssues: AudioIssues;
     isCheckingAudio: boolean;
+    /** Measured speed of each segment with audio, by index. */
+    timings: ReadonlyMap<number, SegmentTiming>;
+
+    // General speech speed
+    speed: SpeechSpeed;
+    changeSpeed: (speed: SpeechSpeed | null) => Promise<void>;
+    isApplyingSpeed: boolean;
+
+    /** Use the voice transcript, where the model allows a choice. */
+    followAccent: boolean;
+    changeFollowAccent: (followAccent: boolean) => void;
+
     /** Checks the saved job's audio and recovers what is still on disk. `notify` reports the outcome. */
     checkJobAudio: (jobId: number, notify?: boolean) => Promise<void>;
 
@@ -201,8 +218,20 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
         }
     }, [subtitleFile, loadedJobId]);
 
-    const { audioIssues, isCheckingAudio, checkJobAudio, setCheckResult } =
+    const { audioIssues, timings, isCheckingAudio, checkJobAudio, setCheckResult } =
         useJobAudioCheck(loadedJobId, subtitleSegments, setSubtitleSegments);
+    const { speed, loadSpeed, changeSpeed, isApplyingSpeed } = useJobSpeed({
+        jobId: loadedJobId,
+        hasAudio: subtitleSegments.some(s => s.audioUrl || s.audioBase64),
+        checkJobAudio,
+        onFinalAudioUrl: setCurrentAudioUrl,
+    });
+
+    const [followAccent, setFollowAccent] = useState(true);
+    const changeFollowAccent = useCallback((value: boolean) => {
+        setFollowAccent(value);
+        if (loadedJobId) void updateJob(loadedJobId, { follow_accent: value });
+    }, [loadedJobId, updateJob]);
 
     // --- Complex Callbacks ---
 
@@ -307,6 +336,8 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
             model_name: selectedModel || "None",
             language: selectedLanguage || null,
             group_by_punctuation: groupByPunctuation,
+            speed,
+            follow_accent: followAccent,
             notes: customNote || 'Draft saved from UI'
         };
 
@@ -317,7 +348,7 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
         }
 
         return null;
-    }, [subtitleSegments, subtitleFile, groupByPunctuation, loadedJobId, updateJob, selectedLanguage, selectedVoiceId, selectedModel, voices, saveJobAction, setLoadedJobId, setSubtitleSegments]);
+    }, [subtitleSegments, subtitleFile, groupByPunctuation, loadedJobId, updateJob, selectedLanguage, selectedVoiceId, selectedModel, speed, followAccent, voices, saveJobAction, setLoadedJobId, setSubtitleSegments]);
 
     /**
      * Loads a specific job from the archive into the current context,
@@ -342,6 +373,8 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
 
         setLoadedJobId(job.id);
         setCheckResult(result);
+        loadSpeed(job.speed);
+        setFollowAccent(job.follow_accent ?? true);
         // Any previous result belongs to another job.
         setCurrentAudioUrl(null);
 
@@ -371,7 +404,7 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
         if (result && result.relinked.length > 0) {
             showToast(`Recovered ${result.relinked.length} saved audio segments. Check them in Review Audio.`, 'success');
         }
-    }, [setCheckResult, setLoadedJobId, setSubtitleFile, setSelectedVoiceId, setSelectedModel, setSelectedLanguage, setSubtitleSegments]);
+    }, [loadSpeed, setCheckResult, setLoadedJobId, setSubtitleFile, setSelectedVoiceId, setSelectedModel, setSelectedLanguage, setSubtitleSegments]);
 
     const contextValue = useMemo(() => ({
         subtitleFile, setSubtitleFile,
@@ -400,7 +433,9 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
         updateItemProgress, recordStartTime, resetProgress,
         currentTaskId, setCurrentTaskId,
         cancelGeneration,
-        audioIssues, isCheckingAudio, checkJobAudio,
+        audioIssues, timings, isCheckingAudio, checkJobAudio,
+        speed, changeSpeed, isApplyingSpeed,
+        followAccent, changeFollowAccent,
         loadJobSegments, saveJobDraft,
         updateJob
     }), [
@@ -442,6 +477,12 @@ export const SubtitleProvider: FC<{ children: ReactNode }> = ({ children }) => {
         currentTaskId,
         cancelGeneration,
         audioIssues,
+        timings,
+        speed,
+        changeSpeed,
+        isApplyingSpeed,
+        followAccent,
+        changeFollowAccent,
         isCheckingAudio,
         checkJobAudio,
         loadJobSegments,

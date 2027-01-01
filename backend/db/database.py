@@ -45,6 +45,19 @@ def init_db():
     except Exception:
         pass  # Column already exists
 
+    # Migration: add speed column (JSON SpeechSpeed; NULL means natural)
+    try:
+        cursor.execute("ALTER TABLE subtitle_jobs ADD COLUMN speed TEXT")
+    except sqlite3.OperationalError:
+        pass  # Column already exists
+
+    # Migration: add follow_accent column (NULL means enabled). Columns are read by
+    # position, so it must stay after speed.
+    try:
+        cursor.execute("ALTER TABLE subtitle_jobs ADD COLUMN follow_accent INTEGER")
+    except sqlite3.OperationalError:
+        pass  # Column already exists
+
     conn.commit()
     conn.close()
 
@@ -73,8 +86,8 @@ def create_job(job_data: JobCreate) -> JobResponse:
             INSERT INTO subtitle_jobs (
                 original_filename, subtitle_segments, modified_segments,
                 voice_id, voice_name, model_name, group_by_punctuation,
-                notes, created_at, updated_at, status, language, workflow_type
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                notes, created_at, updated_at, status, language, workflow_type, speed, follow_accent
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
             job_data.original_filename,
             serialize_segments(job_data.subtitle_segments),
@@ -89,6 +102,8 @@ def create_job(job_data: JobCreate) -> JobResponse:
             'draft',
             job_data.language,
             getattr(job_data, "workflow_type", None) or "subtitle",
+            job_data.speed.model_dump_json() if job_data.speed else None,
+            int(job_data.follow_accent),
         ))
         
         job_id = cursor.lastrowid
@@ -206,6 +221,14 @@ def update_job(job_id: int, update_data: JobUpdate) -> JobResponse:
         updates.append('workflow_type = ?')
         params.append(update_data.workflow_type)
 
+    if update_data.speed is not None:
+        updates.append('speed = ?')
+        params.append(update_data.speed.model_dump_json())
+
+    if update_data.follow_accent is not None:
+        updates.append('follow_accent = ?')
+        params.append(int(update_data.follow_accent))
+
     if updates:
         updates.append('updated_at = ?')
         params.append(datetime.now().isoformat())
@@ -302,4 +325,6 @@ def _row_to_job(row: tuple) -> JobResponse:
         status=row[12],
         language=row[13] if len(row) > 13 else None,
         workflow_type=row[14] if len(row) > 14 and row[14] else "subtitle",
+        speed=json.loads(row[15]) if len(row) > 15 and row[15] else None,
+        follow_accent=row[16] != 0 if len(row) > 16 else True,
     )

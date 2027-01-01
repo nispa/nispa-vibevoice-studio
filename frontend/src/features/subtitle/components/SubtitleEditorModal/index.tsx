@@ -3,9 +3,12 @@ import { X, RotateCcw, Plus, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SubtitleSegmentRow } from './SubtitleSegmentRow';
 import type { SubtitleEditorModalProps } from './types';
 import { useSubtitleEditor } from './useSubtitleEditor';
+import { useGlobalContext } from '../../../../context/GlobalContext';
+import { useSubtitleContext } from '../../context/SubtitleContext';
 import { ttsApi } from '../../../../services/ttsApi';
 
 const ITEMS_PER_PAGE = 10;
+const NO_CHOICES: string[] = [];
 
 export const SubtitleEditorModal: React.FC<SubtitleEditorModalProps> = ({
     isOpen,
@@ -17,6 +20,7 @@ export const SubtitleEditorModal: React.FC<SubtitleEditorModalProps> = ({
     const {
         segments,
         handleTextChange,
+        handleDirectionChange,
         handleStartTimeChange,
         handleEndTimeChange,
         handleDeleteSegment,
@@ -27,6 +31,9 @@ export const SubtitleEditorModal: React.FC<SubtitleEditorModalProps> = ({
     } = useSubtitleEditor(initialSegments, onSegmentsSave, onClose);
 
     const [currentPage, setCurrentPage] = useState(1);
+    const { models } = useGlobalContext();
+    const { selectedModel } = useSubtitleContext();
+    const model = models.find(m => m.id === selectedModel);
 
     if (!isOpen) return null;
 
@@ -93,6 +100,9 @@ export const SubtitleEditorModal: React.FC<SubtitleEditorModalProps> = ({
                                 segment={seg}
                                 index={segments.findIndex(s => s.index === seg.index)}
                                 onTextChange={handleTextChange}
+                                emotions={model?.emotions ?? NO_CHOICES}
+                                styles={model?.styles ?? NO_CHOICES}
+                                onDirectionChange={handleDirectionChange}
                                 onStartTimeChange={handleStartTimeChange}
                                 onEndTimeChange={handleEndTimeChange}
                                 onDelete={handleDeleteSegment}

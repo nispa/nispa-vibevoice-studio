@@ -162,7 +162,8 @@ class OmniVoiceProvider(TTSProvider):
         voice_id: Optional[str] = None,
         voice_description: Optional[str] = None,
         language: Optional[str] = None,
-        skip_cleanup: bool = False
+        skip_cleanup: bool = False,
+        duration_sec: Optional[float] = None
     ) -> bytes:
         if not text or not text.strip():
             return b""
@@ -217,6 +218,8 @@ class OmniVoiceProvider(TTSProvider):
             "prompt_path": str(prompt_path),
             "language": language or "en",
         }
+        if duration_sec is not None:
+            synth_req["duration"] = duration_sec
         try:
             res_synth = self._client.post(f"{self.base_url}/synthesize", json=synth_req)
         except httpx.TimeoutException:

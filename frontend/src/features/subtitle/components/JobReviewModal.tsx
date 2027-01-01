@@ -1,10 +1,16 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { X, CheckCircle2, Download, Loader2, Music, FileText, AlertCircle, AlertTriangle, RefreshCw, Scissors, VolumeX } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { X, CheckCircle2, ChevronLeft, ChevronRight, Download, Loader2, FileText, AlertCircle, AlertTriangle, RefreshCw, Scissors, VolumeX } from 'lucide-react';
 import { AudioWaveformPlayer } from '../../../components/ui/AudioWaveformPlayer';
 import { AudioTrimmer } from '../../../components/ui/AudioTrimmer';
 import { useSubtitleContext } from '../context/SubtitleContext';
 import { useGlobalContext } from '../../../context/GlobalContext';
 import type { SubtitleSegment } from '../context/SubtitleContext';
+import { DirectionControl } from '../../../components/ui/DirectionControl';
+import type { Direction } from '../../../types/direction';
+import { SpeedControl } from '../../../components/ui/SpeedControl';
+import { SegmentTimingLabel } from '../../../components/ui/SegmentTimingLabel';
+import type { SegmentTiming, SpeechSpeed } from '../../../types/speed';
 import type { AudioIssues } from '../../../hooks/useJobAudioCheck';
 import { ttsApi } from '../../../services/ttsApi';
 import { API_BASE_URL } from '../../../services/apiClient';
@@ -27,9 +33,14 @@ export interface JobReviewSource {
     model: string;
     language: string;
     voiceDescription: string;
+    followAccent: boolean;
     onFinalAudioUrl?: (url: string) => void;
     audioIssues: AudioIssues;
     checkJobAudio: (jobId: number) => Promise<void>;
+    timings: ReadonlyMap<number, SegmentTiming>;
+    speed: SpeechSpeed;
+    changeSpeed: (speed: SpeechSpeed | null) => Promise<void>;
+    isApplyingSpeed: boolean;
     /** Replaces the time range, for jobs without timing. */
     segmentLabel?: (segment: SubtitleSegment) => string;
 }
@@ -50,9 +61,14 @@ export const JobReviewModal: React.FC<JobReviewModalProps> = (props) => {
                 model: ctx.selectedModel,
                 language: ctx.selectedLanguage,
                 voiceDescription: ctx.voiceDescription,
+                followAccent: ctx.followAccent,
                 onFinalAudioUrl: ctx.setCurrentAudioUrl,
                 audioIssues: ctx.audioIssues,
                 checkJobAudio: ctx.checkJobAudio,
+                timings: ctx.timings,
+                speed: ctx.speed,
+                changeSpeed: ctx.changeSpeed,
+                isApplyingSpeed: ctx.isApplyingSpeed,
             }}
         />
     );
@@ -81,9 +97,12 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
 
     const {
         setSegments, saveSegments, voiceId: selectedVoiceId, model: selectedModel, language: selectedLanguage,
-        onFinalAudioUrl, voiceDescription, audioIssues, checkJobAudio, segmentLabel,
+        onFinalAudioUrl, voiceDescription, followAccent, audioIssues, checkJobAudio, segmentLabel,
+        timings, speed, changeSpeed, isApplyingSpeed,
     } = source;
-    const { audioUrl: finalAudioUrl, setAudioUrl } = useGlobalContext();
+    const { audioUrl: finalAudioUrl, setAudioUrl, models } = useGlobalContext();
+    // Segments whose direction changed after their audio was generated.
+    const [pendingDirections, setPendingDirections] = useState<ReadonlySet<number>>(new Set());
 
     // Latest segments, updated synchronously on every local edit. Concurrent
     // regenerations patch this instead of the (possibly stale) `segments` prop,
@@ -135,11 +154,11 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
     };
 
     /**
-     * Queues a DB save of the latest segments, then a final-file rebuild.
-     * Resolves once the save is done (rejects if it fails); the rebuild keeps
+     * Queues a DB save of the latest segments, then a final-file rebuild unless
+     * the audio did not change. Resolves once the save is done (rejects if it fails); the rebuild keeps
      * running in the queue and reports its own status/errors.
      */
-    const persistAndRebuild = (): Promise<void> => {
+    const persistAndRebuild = (rebuild = true): Promise<void> => {
         if (!jobId) return Promise.resolve();
         const id = jobId;
         const saved = persistChainRef.current.then(async () => {
@@ -151,6 +170,7 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
             await saveSegments(id, dbSegments);
         });
         persistChainRef.current = saved.then(async () => {
+            if (!rebuild) return;
             await checkJobAudio(id);
             await rebuildFinalAudio(id);
         }).catch(() => undefined);
@@ -183,6 +203,29 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
             setError(`Failed to save trimmed segment #${index}: ${e instanceof Error ? e.message : String(e)}`);
         }
     };
+
+    const handleSegmentSpeed = async (index: number, value: SpeechSpeed | null) => {
+        applySegmentPatch(index, { speed: value });
+        setError(null);
+        try {
+            await persistAndRebuild();
+        } catch (e: unknown) {
+            setError(`Failed to save the speed of segment #${index}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+    };
+
+    const handleSegmentDirection = async (index: number, direction: Direction | null) => {
+        applySegmentPatch(index, { direction });
+        setPendingDirections(prev => new Set(prev).add(index));
+        setError(null);
+        try {
+            await persistAndRebuild(false);
+        } catch (e: unknown) {
+            setError(`Failed to save the direction of segment #${index}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+    };
+
+    const modelOf = (seg: SubtitleSegment) => models.find(m => m.id === (seg.model_name || selectedModel));
 
     const issueCount = audioIssues.missing.size + audioIssues.silent.size;
     // Once every problem is fixed, go back to the normal list.
@@ -237,6 +280,8 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
             if (description) {
                 fd.append('voice_description', description);
             }
+            fd.append('follow_accent', String(followAccent));
+            if (seg.direction) fd.append('direction', JSON.stringify(seg.direction));
             if (jobId !== null) {
                 fd.append('job_id', String(jobId));
                 fd.append('segment_index', String(seg.index));
@@ -258,6 +303,11 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
                 model_name: modelName,
                 voice_description: description || null,
                 language: lang,
+            });
+            setPendingDirections(prev => {
+                const next = new Set(prev);
+                next.delete(seg.index);
+                return next;
             });
 
             await persistAndRebuild();
@@ -305,7 +355,8 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
         }
     };
 
-    return (
+    // Outside the page panels: their blur would make "fixed" relative to them.
+    return createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-xl animate-fade-in">
             <div className="bg-slate-900 border border-slate-700/50 rounded-[2.5rem] w-full max-w-4xl max-h-[90vh] shadow-2xl overflow-hidden flex flex-col text-slate-100 border-indigo-500/20">
                 
@@ -365,15 +416,27 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
                             </p>
                         </div>
                         
+                        <div className="mr-4">
+                            <SpeedControl
+                                label="General speech speed"
+                                value={speed}
+                                onChange={changeSpeed}
+                                allowFit={!segmentLabel}
+                                disabled={isApplyingSpeed}
+                            />
+                        </div>
+
                         {/* Pagination Controls Top */}
                         {totalPages > 1 && (
                             <div className="flex items-center gap-2 bg-slate-800/50 p-2 rounded-xl border border-slate-700/50">
                                 <button 
                                     disabled={currentPage === 1}
                                     onClick={() => setCurrentPage(currentPage - 1)}
+                                    aria-label="Previous page"
+                                    title="Previous page"
                                     className="p-1.5 hover:bg-slate-700 disabled:opacity-30 rounded-lg transition"
                                 >
-                                    <Music size={16} className="rotate-180" />
+                                    <ChevronLeft size={16} />
                                 </button>
                                 <span className="text-[10px] font-bold font-mono px-2">
                                     {currentPage} / {totalPages}
@@ -381,9 +444,11 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
                                 <button 
                                     disabled={currentPage === totalPages}
                                     onClick={() => setCurrentPage(currentPage + 1)}
+                                    aria-label="Next page"
+                                    title="Next page"
                                     className="p-1.5 hover:bg-slate-700 disabled:opacity-30 rounded-lg transition"
                                 >
-                                    <Music size={16} />
+                                    <ChevronRight size={16} />
                                 </button>
                             </div>
                         )}
@@ -433,6 +498,7 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
                                         <AudioWaveformPlayer 
                                             audioUrl={getActiveAudioUrl(seg)!} 
                                             height={36}
+                                            playbackRate={timings.get(seg.index)?.factor ?? 1}
                                             barColor="#818cf8"
                                         />
                                     ) : (
@@ -467,6 +533,34 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
                                 >
                                     <Scissors size={18} />
                                 </button>
+                            </div>
+
+                            {getActiveAudioUrl(seg) && (
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <SpeedControl
+                                        label={`Speed of segment ${seg.index}`}
+                                        value={seg.speed}
+                                        onChange={value => handleSegmentSpeed(seg.index, value)}
+                                        allowInherit
+                                        allowFit={!segmentLabel}
+                                        disabled={regeneratingIds[seg.index]}
+                                    />
+                                    <SegmentTimingLabel timing={timings.get(seg.index)} />
+                                </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-3">
+                                <DirectionControl
+                                    target={`segment ${seg.index}`}
+                                    value={seg.direction}
+                                    onChange={direction => handleSegmentDirection(seg.index, direction)}
+                                    emotions={modelOf(seg)?.emotions ?? []}
+                                    styles={modelOf(seg)?.styles ?? []}
+                                    disabled={regeneratingIds[seg.index]}
+                                />
+                                {pendingDirections.has(seg.index) && (
+                                    <span role="status" className="text-[11px] text-amber-300">Regenerate to hear it</span>
+                                )}
                             </div>
 
                             {/* Trimmer Area (Conditional) */}
@@ -560,6 +654,7 @@ export const JobReviewView: React.FC<JobReviewModalProps & { source: JobReviewSo
                     </div>
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 };

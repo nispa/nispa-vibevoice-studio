@@ -8,8 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Speech speed, for the whole job and for single segments: natural, words per minute, or fit to the subtitle time (only audio that exceeds it is sped up). Saved WAV files are not modified. OmniVoice receives the target duration when a segment is regenerated.
+- Audio check on job load, after generation and on demand: reconnects WAV files still on disk and flags missing or silent segments.
+- Script Mode saves every line with its voice parameters; single lines can be reviewed and regenerated.
+- One emotion and/or one style per segment, for Higgs Audio v3 and the Qwen3-TTS models that accept instructions. Stored apart from the text.
+- Follow Accent switch (Qwen3-TTS Base, Higgs Audio v3): use or ignore the voice transcript.
+- On-request local transcription of voices with TinyASR, run in a WebAssembly sandbox (`t` in the model downloader).
+- Recent Jobs is now a fixed-height, scrollable panel.
 - OmniVoice non-verbal expression tags in the Script Mode palette and insertion guide, driven by catalog metadata. Existing Higgs emotion/style controls remain available.
 - Documented the 13 OmniVoice symbols, CMU pronunciation syntax, and the distinction from voice-design instructions.
+
+### Fixed
+- Regenerating one segment no longer drops the audio of the others from the job and the final voiceover.
+- Script lines starting with a control tag such as `<|emotion:anger|>` are no longer read as a speaker name.
+- Qwen3-TTS uses an edited voice transcript without restarting the backend.
+- Review window: page buttons use arrows, and the window opens centred on the screen.
 
 ## [0.9.0] - 2026-09-06
 

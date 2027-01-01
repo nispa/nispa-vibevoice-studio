@@ -1,5 +1,7 @@
 import { useState, useCallback } from 'react';
 import { jobsApi } from '../services/jobsApi';
+import type { Direction } from '../types/direction';
+import type { SpeechSpeed } from '../types/speed';
 import { formatTimeSrt } from '../utils/format';
 import { showConfirm, showToast } from '../utils/uiEvents';
 
@@ -19,6 +21,8 @@ export interface Segment {
     voice_description?: string | null;
     language?: string;
     isApproved?: boolean;
+    speed?: SpeechSpeed | null;
+    direction?: Direction | null;
     duration_sec?: number;
 }
 
@@ -41,6 +45,8 @@ export interface Job {
     updated_at: string;
     status: string;
     workflow_type?: string;
+    speed?: SpeechSpeed | null;
+    follow_accent?: boolean;
 }
 
 /**

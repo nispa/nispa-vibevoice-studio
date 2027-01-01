@@ -7,6 +7,8 @@ interface AudioWaveformPlayerProps {
     barColor?: string;
     showDownload?: boolean;
     downloadFilename?: string;
+    /** Playback tempo, with the original pitch. */
+    playbackRate?: number;
 }
 
 export const AudioWaveformPlayer: React.FC<AudioWaveformPlayerProps> = ({ 
@@ -14,7 +16,8 @@ export const AudioWaveformPlayer: React.FC<AudioWaveformPlayerProps> = ({
     height = 40, 
     barColor = '#6366f1',
     showDownload = false,
-    downloadFilename = 'audio_result'
+    downloadFilename = 'audio_result',
+    playbackRate = 1
 }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -39,6 +42,14 @@ export const AudioWaveformPlayer: React.FC<AudioWaveformPlayerProps> = ({
             audioRef.current.src = audioUrl;
         }
     }, [audioUrl]);
+
+    // Loading a source resets the rate to the default one, so both are set.
+    useEffect(() => {
+        if (audioRef.current) {
+            audioRef.current.defaultPlaybackRate = playbackRate;
+            audioRef.current.playbackRate = playbackRate;
+        }
+    }, [audioUrl, playbackRate]);
 
     const drawWaveform = useCallback((buffer: AudioBuffer, progress: number = 0) => {
         const canvas = canvasRef.current;

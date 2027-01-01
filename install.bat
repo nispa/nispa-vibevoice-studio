@@ -112,6 +112,7 @@ echo =======================================
 echo Recommendation:
 echo - Download Option 10 (NLLB-200) for Offline Translation.
 echo - Download a VibeVoice or Qwen3 model for synthesis.
+echo - Option t ^(TinyASR^) transcribes voice samples on request.
 echo.
 set /p DOWNLOAD_CHOICE="Would you like to open the Downloader now? (y/n): "
 if /i "%DOWNLOAD_CHOICE%"=="y" (

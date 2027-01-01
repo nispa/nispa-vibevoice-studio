@@ -16,6 +16,7 @@ from core.tts.catalog import (
     ModelCapabilities
 )
 from core.config import MODELS_DIR, TRANSLATION_MODELS_DIR
+from core.transcriber import TranscriberError, install_transcriber, is_transcriber_installed
 
 
 def write_manifest(target_path: str, caps: ModelCapabilities):
@@ -87,7 +88,19 @@ def main():
             name = caps.folder_name or caps.model_id
             print(f"{key:>2}) {status_mark} {name}{rev_info} - {desc}")
 
+        asr_mark = "[*] [ALREADY INSTALLED]" if is_transcriber_installed() else "[ ]"
+        print(f" t) {asr_mark} TinyASR - Voice transcription in English, Italian, Spanish and Portuguese (68 MB)")
+
         choice = input("\nSelect model to download (or 'q' to quit): ").strip()
+
+        if choice.lower() == 't':
+            try:
+                install_transcriber()
+                print("\n[OK] TinyASR is ready." if is_transcriber_installed()
+                      else "\n[!] TinyASR files are ready, but the 'wasmtime' package is missing: rerun the installer.")
+            except (OSError, TranscriberError) as e:
+                print(f"\n[ERR] TinyASR was not installed: {e}")
+            continue
 
         if choice.lower() == 'q':
             break

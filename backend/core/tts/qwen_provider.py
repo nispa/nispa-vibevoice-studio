@@ -3,7 +3,6 @@ import io
 import torch
 import gc
 import numpy as np
-import functools
 from typing import Optional, Union, List
 from core.tts.base import TTSProvider
 
@@ -185,9 +184,8 @@ class Qwen3TTSProvider(TTSProvider):
         buf.seek(0)
         return buf.getvalue()
 
-    @functools.lru_cache(maxsize=64)
     def _get_voice_ref(self, voice_id: str):
-        """Cached: returns (voice_path, ref_text | None) for a voice_id."""
+        """Returns (voice_path, ref_text | None) for a voice_id."""
         safe_id = os.path.basename(voice_id)
         voice_file = safe_id if safe_id.endswith(".wav") else safe_id + ".wav"
         voice_path = os.path.join(self.voices_dir, voice_file)
@@ -198,7 +196,6 @@ class Qwen3TTSProvider(TTSProvider):
         if os.path.exists(txt_path):
             with open(txt_path, "r", encoding="utf-8") as f:
                 ref_text = f.read().strip()
-            print(f"[Qwen-TTS] Cached transcription for '{voice_id}' ({len(ref_text)} chars)")
         return voice_path, ref_text
 
     def _load_voice_file(self, voice_id: str) -> str:
@@ -250,7 +247,7 @@ class Qwen3TTSProvider(TTSProvider):
                 return potential
         return "Vivian"
 
-    def synthesize(self, text: str, model_name: str, reference_audio_path: Optional[str] = None, voice_id: Optional[str] = None, voice_description: Optional[str] = None, language: Optional[str] = None, skip_cleanup: bool = False) -> bytes:
+    def synthesize(self, text: str, model_name: str, reference_audio_path: Optional[str] = None, voice_id: Optional[str] = None, voice_description: Optional[str] = None, language: Optional[str] = None, skip_cleanup: bool = False, follow_accent: bool = True) -> bytes:
         if not text or not text.strip():
             return self._get_silent_wav()
 
@@ -265,6 +262,10 @@ class Qwen3TTSProvider(TTSProvider):
             except Exception as e:
                 print(f"[Qwen-TTS] Warning: Voice reference not found: {e}")
                 reference_audio_path = None
+        if not follow_accent:
+            # Without the transcript only the voice print is used, so the accent of
+            # the reference is less likely to carry over to another language.
+            ref_text = None
 
         _locals: dict = {}
         try:
@@ -289,7 +290,7 @@ class Qwen3TTSProvider(TTSProvider):
                 speaker = self._custom_speaker(voice_id)
                 print(f"[Qwen-TTS] Mode: Custom Built-in [Speaker: {speaker}] ({language})")
                 _locals["wavs"], sr = self.model.generate_custom_voice(
-                    text=text, language=language, speaker=speaker
+                    text=text, language=language, speaker=speaker, instruct=voice_description or None
                 )
 
             return self._wav_from_tensor(_locals["wavs"][0], sr)
@@ -316,10 +317,11 @@ class Qwen3TTSProvider(TTSProvider):
                 text=texts, instruct=voice_description, language=language
             )
         return self.model.generate_custom_voice(
-            text=texts, language=language, speaker=self._custom_speaker(voice_id)
+            text=texts, language=language, speaker=self._custom_speaker(voice_id),
+            instruct=voice_description or None
         )
 
-    def synthesize_batch(self, texts: list, model_name: str, reference_audio_path: Optional[str] = None, voice_id: Optional[str] = None, voice_description: Optional[str] = None, language: Optional[str] = None) -> list:
+    def synthesize_batch(self, texts: list, model_name: str, reference_audio_path: Optional[str] = None, voice_id: Optional[str] = None, voice_description: Optional[str] = None, language: Optional[str] = None, follow_accent: bool = True) -> list:
         if not texts:
             return []
 
@@ -333,6 +335,10 @@ class Qwen3TTSProvider(TTSProvider):
             except Exception as e:
                 print(f"[Qwen-TTS] Warning: Voice reference not found: {e}")
                 reference_audio_path = None
+        if not follow_accent:
+            # Without the transcript only the voice print is used, so the accent of
+            # the reference is less likely to carry over to another language.
+            ref_text = None
 
         # Per-segment language detection — group consecutive segments by language
         # to issue one model call per language group

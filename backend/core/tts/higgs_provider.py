@@ -156,7 +156,8 @@ class HiggsProvider(TTSProvider):
         voice_id: Optional[str] = None,
         voice_description: Optional[str] = None,
         language: Optional[str] = None,
-        skip_cleanup: bool = False
+        skip_cleanup: bool = False,
+        follow_accent: bool = True
     ) -> bytes:
         if not text or not text.strip():
             return b""
@@ -197,7 +198,7 @@ class HiggsProvider(TTSProvider):
         synth_req = {
             "text": text.strip(),
             "ref_audio_path": str(ref_wav_path),
-            "ref_text": ref_text,
+            "ref_text": ref_text if follow_accent else None,
             "language": language,
             "temperature": 0.7,
             "top_p": 0.95,
@@ -229,7 +230,8 @@ class HiggsProvider(TTSProvider):
         reference_audio_path: Optional[str] = None,
         voice_id: Optional[str] = None,
         voice_description: Optional[str] = None,
-        language: Optional[str] = None
+        language: Optional[str] = None,
+        follow_accent: bool = True
     ) -> List[bytes]:
         """Sequential synthesis fallback preserving voice reference across calls."""
         results = []
@@ -240,7 +242,8 @@ class HiggsProvider(TTSProvider):
                 reference_audio_path=reference_audio_path,
                 voice_id=voice_id,
                 voice_description=voice_description,
-                language=language
+                language=language,
+                follow_accent=follow_accent
             )
             results.append(wav)
         return results

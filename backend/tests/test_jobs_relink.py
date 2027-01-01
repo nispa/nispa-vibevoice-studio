@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from api.routers import jobs as jobs_router
 from core import audio_storage
-from core.audio_check import classify_wav
+from core.audio_check import analyze_wav
 from db import database
 from db.models import JobCreate, SubtitleSegmentData
 
@@ -90,5 +90,5 @@ def test_unknown_job_returns_404(client):
     (_wav(), "ok"), (_wav(0.02), "ok"), (_wav(0), "silent"), (_wav(0.0005), "silent"),
     (_wav(seconds=0), "missing"), (b"not a wav", "missing"),
 ], ids=["speech", "quiet-speech", "zeros", "noise-floor", "empty", "corrupt"])
-def test_classify_wav(data, state):
-    assert classify_wav(data) == state
+def test_analyze_wav(data, state):
+    assert analyze_wav(data).state == state

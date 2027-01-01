@@ -5,6 +5,8 @@ import { useGlobalContext } from '../../../context/GlobalContext';
 import { API_BASE_URL } from '../../../services/apiClient';
 import { jobsApi } from '../../../services/jobsApi';
 import { useJobAudioCheck, segmentsFromJob, notifyAudioCheck } from '../../../hooks/useJobAudioCheck';
+import { useJobSpeed } from '../../../hooks/useJobSpeed';
+import type { SegmentTiming, SpeechSpeed } from '../../../types/speed';
 import type { AudioIssues } from '../../../hooks/useJobAudioCheck';
 import type { SubtitleSegment } from '../../subtitle/context/SubtitleContext';
 import { showToast } from '../../../utils/uiEvents';
@@ -72,6 +74,14 @@ interface ScriptContextProps {
     openJobAudio: (jobId: number) => Promise<void>;
     audioIssues: AudioIssues;
     isCheckingAudio: boolean;
+    timings: ReadonlyMap<number, SegmentTiming>;
+    /** General speech speed, for the open job and for the next generation. */
+    speed: SpeechSpeed;
+    changeSpeed: (speed: SpeechSpeed | null) => Promise<void>;
+    isApplyingSpeed: boolean;
+    /** Use the voice transcript, where the model allows a choice. */
+    followAccent: boolean;
+    changeFollowAccent: (followAccent: boolean) => void;
     checkJobAudio: (jobId: number, notify?: boolean) => Promise<void>;
 }
 
@@ -115,8 +125,22 @@ export const ScriptProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     const [loadedJob, setLoadedJob] = useState<{ id: number; name: string } | null>(null);
     const [jobSegments, setJobSegments] = useState<SubtitleSegment[]>([]);
     const openSeqRef = useRef(0);
-    const { audioIssues, isCheckingAudio, checkJobAudio, setCheckResult } =
+    const { audioIssues, timings, isCheckingAudio, checkJobAudio, setCheckResult } =
         useJobAudioCheck(loadedJob?.id ?? null, jobSegments, setJobSegments, true);
+    const { speed, loadSpeed, changeSpeed, isApplyingSpeed } = useJobSpeed({
+        jobId: loadedJob?.id ?? null,
+        hasAudio: jobSegments.some(s => s.audioUrl),
+        checkJobAudio,
+    });
+
+    const [followAccent, setFollowAccent] = useState(true);
+    const loadedJobId = loadedJob?.id;
+    const changeFollowAccent = useCallback((value: boolean) => {
+        setFollowAccent(value);
+        if (loadedJobId === undefined) return;
+        jobsApi.put(loadedJobId, { follow_accent: value })
+            .catch(err => console.error('Failed to save follow accent:', err));
+    }, [loadedJobId]);
 
     const closeJobAudio = useCallback(() => {
         openSeqRef.current++;
@@ -133,13 +157,15 @@ export const ScriptProvider: React.FC<{ children: ReactNode }> = ({ children }) 
             if (seq !== openSeqRef.current) return; // another job was opened meanwhile
             setLoadedJob({ id: result.job.id, name: result.job.original_filename });
             setJobSegments(segmentsFromJob(result.job));
+            loadSpeed(result.job.speed);
+            setFollowAccent(result.job.follow_accent ?? true);
             setCheckResult(result);
             notifyAudioCheck(result);
         } catch (err) {
             console.error('Failed to open script job audio:', err);
             if (seq === openSeqRef.current) showToast('Could not check the audio of this script job.', 'error');
         }
-    }, [closeJobAudio, setCheckResult]);
+    }, [closeJobAudio, loadSpeed, setCheckResult]);
 
     /**
      * Synchronizes detected speakers into the speakers list whenever 
@@ -264,7 +290,9 @@ export const ScriptProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         loadFromScriptJob,
         hasDraft,
         loadedJob, jobSegments, setJobSegments, openJobAudio,
-        audioIssues, isCheckingAudio, checkJobAudio
+        audioIssues, timings, isCheckingAudio, checkJobAudio,
+        speed, changeSpeed, isApplyingSpeed,
+        followAccent, changeFollowAccent
     }), [
         scriptFile,
         scriptText,
@@ -282,8 +310,14 @@ export const ScriptProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         jobSegments,
         openJobAudio,
         audioIssues,
+        timings,
         isCheckingAudio,
-        checkJobAudio
+        checkJobAudio,
+        speed,
+        changeSpeed,
+        isApplyingSpeed,
+        followAccent,
+        changeFollowAccent
     ]);
 
     return (

@@ -13,7 +13,8 @@ from db.database import (
 from core.parser import SubtitleSegment
 from core.aligner import align_subtitles_audio
 from core.audio_storage import load_segment_audio, is_file_path
-from core.audio_check import check_segment
+from core.audio_check import AudioInfo, check_segment
+from core.speech_speed import apply_job_speed, plan_timing
 
 router = APIRouter(prefix="/api/jobs")
 
@@ -110,6 +111,11 @@ async def finalize_job_audio(
         )
 
     try:
+        adjusted = await asyncio.to_thread(
+            apply_job_speed, job, {seg.index: wav for seg, wav in segments_with_audio}
+        )
+        segments_with_audio = [(seg, adjusted[seg.index]) for seg, _ in segments_with_audio]
+
         # Join audio segments
         if getattr(job, "workflow_type", "subtitle") == "script":
             from core.aligner import align_script_audio
@@ -163,8 +169,12 @@ async def relink_job_audio(job_id: int):
         raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
 
     relinked: List[int] = []
+    timings = []
     for seg in job.modified_segments:
-        checked_url, usable_url, _ = checks.get(seg.index, (None, None, None))
+        checked_url, usable_url, info = checks.get(seg.index, (None, None, AudioInfo("missing")))
+        if info.state != "missing":
+            timings.append(plan_timing(
+                seg.index, seg.text, seg.end_ms - seg.start_ms, info, job.speed, seg.speed))
         if usable_url != checked_url and seg.audioUrl == checked_url:
             seg.audioUrl = usable_url
             relinked.append(seg.index)
@@ -174,8 +184,9 @@ async def relink_job_audio(job_id: int):
     return JobRelinkResponse(
         job=job,
         relinked=relinked,
-        missing=[i for i, (_, _, state) in checks.items() if state == "missing"],
-        silent=[i for i, (_, _, state) in checks.items() if state == "silent"],
+        missing=[i for i, (_, _, info) in checks.items() if info.state == "missing"],
+        silent=[i for i, (_, _, info) in checks.items() if info.state == "silent"],
+        timings=timings,
     )
 
 @router.get("/{job_id}/export-srt")

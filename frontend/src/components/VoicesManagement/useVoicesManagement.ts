@@ -2,7 +2,7 @@ import { useState, useRef } from 'react';
 import { useGlobalContext } from '../../context/GlobalContext';
 import type { Voice } from '../../context/GlobalContext';
 import { voicesApi } from '../../services/voicesApi';
-import { showConfirm } from '../../utils/uiEvents';
+import { showConfirm, showToast } from '../../utils/uiEvents';
 
 export const useVoicesManagement = () => {
     const { voices, refreshTtsData, isLoadingTtsData } = useGlobalContext();
@@ -13,6 +13,8 @@ export const useVoicesManagement = () => {
     // Inline editing states
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editText, setEditText] = useState('');
+
+    const [transcribingId, setTranscribingId] = useState<string | null>(null);
 
     // Process modal state
     const [showProcessModal, setShowProcessModal] = useState(false);
@@ -60,6 +62,22 @@ export const useVoicesManagement = () => {
             }
         } catch (err) {
             console.error("Failed to save transcription:", err);
+        }
+    };
+
+    /** Opens the editor with the recognized text, to be checked before saving. */
+    const handleTranscribe = async (voiceId: string) => {
+        setTranscribingId(voiceId);
+        try {
+            const { text, language, matches_voice } = await voicesApi.transcribe(voiceId);
+            setEditingId(voiceId);
+            setEditText(text);
+            if (matches_voice) showToast('Check the text against the recording, then save it.', 'info');
+            else showToast(`This voice speaks "${language}", not the language in its name. Check the text before saving.`, 'error');
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Transcription failed.', 'error');
+        } finally {
+            setTranscribingId(null);
         }
     };
 
@@ -126,6 +144,8 @@ export const useVoicesManagement = () => {
         handleDelete,
         handleReprocess,
         handleSaveTranscription,
+        transcribingId,
+        handleTranscribe,
         handleFileChange,
         refreshTtsData
     };

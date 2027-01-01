@@ -19,7 +19,7 @@ export const useScriptGeneration = () => {
     const { 
         scriptFile, scriptText, speakers, 
         selectedModel, selectedLanguage, 
-        voiceDescription, setErrorMsg, openJobAudio
+        voiceDescription, setErrorMsg, openJobAudio, speed, followAccent
     } = useScriptContext();
     const { setIsProcessing, setAudioUrl, models, voices } = useGlobalContext();
 
@@ -148,6 +148,8 @@ export const useScriptGeneration = () => {
         formData.append('model_name', selectedModel);
         formData.append('speaker_voice_map', JSON.stringify(speakerVoiceMap));
         formData.append('language', selectedLanguage);
+        formData.append('follow_accent', String(followAccent ?? true));
+        if (speed) formData.append('speed', JSON.stringify(speed));
 
         // Voice Design support
         if (selectedModelData?.supports_voice_design && voiceDescription) {

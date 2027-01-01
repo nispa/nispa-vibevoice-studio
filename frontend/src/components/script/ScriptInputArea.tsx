@@ -54,7 +54,7 @@ export default function ScriptInputArea() {
     };
 
     const extractSpeakersFromText = (text: string): string[] => {
-        const speakerPattern = /^(?:\[?([^\]:]+)\]?:?)\s*(.*)$/gm;
+        const speakerPattern = /^(?:\[?([^\]:<|]+)\]?:?)\s*(.*)$/gm;
         const uniqueSpeakers = new Set<string>();
         let match;
 

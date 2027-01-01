@@ -57,6 +57,20 @@ describe('VoicesManagementModal', () => {
         expect(screen.getByText(/Save/i)).toBeInTheDocument();
     });
 
+    it('proposes a transcription to check, without saving it', async () => {
+        vi.mocked(fetch).mockResolvedValue({
+            ok: true, json: async () => ({ text: 'Ciao a tutti.', language: 'it', matches_voice: true }),
+        } as Response);
+        render(<VoicesManagementModal isOpen={true} onClose={vi.fn()} />);
+        await act(async () => {
+            fireEvent.click(screen.getAllByText('Transcribe')[1]);
+        });
+        expect(screen.getByDisplayValue('Ciao a tutti.')).toBeInTheDocument();
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(fetch).mock.calls[0][0]).toContain('/api/voices/it-test2/transcribe');
+        expect(mockRefreshTtsData).not.toHaveBeenCalled();
+    });
+
     it('saves updated transcription', async () => {
         vi.mocked(fetch).mockResolvedValue({ ok: true } as Response);
         render(<VoicesManagementModal isOpen={true} onClose={vi.fn()} />);

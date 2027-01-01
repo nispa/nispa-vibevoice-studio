@@ -90,6 +90,13 @@ When **Higgs Audio v3** is selected:
 - Click any tag to insert it at your current cursor position.
 - Click the **"Guida Sintassi & Emozioni"** button to open the interactive guide modal explaining tag conditioning and syntax rules.
 
+### Emotion and style per segment
+With **Higgs Audio v3** and **Qwen3-TTS** (Voice Design and 1.7B built-in voices) each segment can have **one emotion and/or one style** (whispering, shouting, singing):
+- in the subtitle editor, before generating;
+- in **Review Audio**, for subtitles and scripts: after choosing, press **Regenerate** on that segment.
+
+The choice is kept apart from the text, so it never appears in exported subtitles. With Higgs it replaces a tag of the same kind already written in the text. It is a request: the effect depends on the voice.
+
 ### 3.3. OmniVoice: Non-Verbal Tags & CMU Phonetics
 When **OmniVoice** is selected:
 - **Non-Verbal Paralinguistic Tags**: Insert expressive vocalizations using square brackets (`[laughter]`, `[sigh]`, `[confirmation-en]`, `[surprise-oh]`, etc.).
@@ -109,8 +116,24 @@ When **OmniVoice** is selected:
 |--------|:---------------:|:-----------------------------:|-------|
 | **Higgs Audio v3** | Required (WAV) | Optional | Uses reference acoustic embeddings; supports inline tag control |
 | **OmniVoice** | Required (WAV) | **Required** | Produces high-fidelity cached biometric prompts (`VoiceClonePrompt`) |
-| **Qwen3-TTS** | Required (3s+ WAV) | Optional | Providing a transcript significantly improves clone fidelity |
+| **Qwen3-TTS** | Required (3s+ WAV) | Optional | Can be ignored with Follow Accent when the text is in another language (see 4.1) |
 | **VibeVoice** | Required (WAV) | Not used | Multi-speaker synchronization |
+
+### 4.1. Follow Accent: use or ignore the transcript
+
+With **Qwen3-TTS (Base)** and **Higgs Audio v3** the voice transcript is optional, and the **Follow Accent** switch in Step 3 decides whether it is used:
+
+- **On** (default): the model uses the reference audio and text. Similarity is higher, but **the accent of the reference language** may be carried over.
+- **Off**: the transcript is ignored. Similarity may drop, but pronunciation is freer to follow the language of the text.
+
+| Case | Follow Accent |
+|---|---|
+| Voice and text in the **same language** | On |
+| Voice and text in **different languages** (e.g. Italian voice, English text) | Off |
+
+You can therefore keep a transcript on every voice. **OmniVoice** always requires it, so the switch is not shown. The choice is saved with the job and also applies when a single segment is regenerated.
+
+> Results depend on the voice: always check by listening.
 
 ---
 
@@ -119,6 +142,7 @@ When **OmniVoice** is selected:
 Open via the **Microphone** icon in the header:
 - **Upload Voice**: Upload a clean WAV or MP3 audio file (3–10 seconds recommended).
 - **Transcriptions**: Add or edit the reference transcript text paired with the voice.
+- **Transcribe**: Transcribes the voice on your computer (English, Italian, Spanish, Portuguese) with TinyASR, installed with option `t` of the downloader. Check the text: it is saved only when you press **Save**. You are warned if the voice speaks a language other than the one in its name.
 - **Reprocess**: Clean background noise and normalize volume using SoX/FFmpeg.
 - **Delete**: Permanently delete unused voice files.
 

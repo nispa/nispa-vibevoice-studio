@@ -87,8 +87,9 @@ def parse_script(file_content: str) -> List[ScriptLine]:
     """
     lines = []
     
-    # Optional speaker brackets/colon + dialogue
-    speaker_pattern = re.compile(r'^(?:\[?([^\]:]+)\]?:)\s*(.*)$')
+    # Optional speaker brackets/colon + dialogue. A control tag such as
+    # <|emotion:anger|> also has a colon, but it is part of the dialogue.
+    speaker_pattern = re.compile(r'^(?:\[?([^\]:<|]+)\]?:)\s*(.*)$')
     
     current_speaker = "Speaker1"
     

@@ -9,6 +9,10 @@ from core.config import VOICES_DIR, MODELS_DIR
 router = APIRouter(prefix="/api")
 
 from core.tts.catalog import resolve_model_capabilities, list_supported_models, is_model_installed, ModelNotFoundError
+from core.tts.direction import EMOTIONS, STYLES
+from core.transcriber import (
+    LANGUAGES, TranscriberError, TranscriberNotInstalledError, UnsupportedLanguageError, transcribe,
+)
 
 @router.get("/models")
 def list_models(include_all: bool = False):
@@ -31,6 +35,9 @@ def list_models(include_all: bool = False):
             "engine": caps.provider_id,
             "supports_voice_design": caps.supports_voice_design,
             "supports_emotion_tags": caps.supports_emotion_tags,
+            "supports_follow_accent": caps.supports_follow_accent,
+            "emotions": list(EMOTIONS) if caps.direction_mode != "none" else [],
+            "styles": list(STYLES) if caps.direction_mode != "none" else [],
             "inline_tags": [tag.model_dump() for tag in caps.inline_tags],
             "inline_tag_guidance": caps.inline_tag_guidance,
             "requires_reference": caps.requires_reference_audio,
@@ -246,6 +253,42 @@ def update_voice_transcription(voice_id: str, transcription: str = Body(..., emb
         return {"status": "success", "message": "Transcription updated"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to update transcription: {str(e)}")
+
+
+@router.post("/voices/{voice_id}/transcribe")
+def transcribe_voice(voice_id: str):
+    """
+    Transcribes a voice locally and returns the text for the user to check.
+    Nothing is saved: the text becomes the transcription only when confirmed.
+
+    Returns:
+        dict: The text and the language it was recognized in. When nothing is
+            recognized in the language of the voice, English and Italian are tried.
+    """
+    safe_voice_id = os.path.basename(voice_id)
+    voice_path = VOICES_DIR / f"{safe_voice_id}.wav"
+    if not voice_path.exists():
+        raise HTTPException(status_code=404, detail="Voice not found")
+
+    declared = safe_voice_id.split("-", 1)[0].lower()
+    try:
+        text = transcribe(voice_path, declared)
+        language = LANGUAGES[declared][0]
+        for other in ("en", "it"):
+            if text:
+                break
+            if other != language:
+                text = transcribe(voice_path, other)
+                language = other
+    except TranscriberNotInstalledError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except UnsupportedLanguageError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except TranscriberError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    if not text:
+        raise HTTPException(status_code=422, detail="No speech was recognized in this recording.")
+    return {"text": text, "language": language, "matches_voice": language == LANGUAGES[declared][0]}
 
 
 @router.delete("/voices/cache/omnivoice")

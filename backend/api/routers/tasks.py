@@ -17,6 +17,8 @@ from core.config import config_manager
 from core.vram_config import get_model_config, recommended_batch as vram_recommended_batch
 from core.aligner import align_subtitles_audio, align_script_audio
 from core.queue_manager import queue_manager, TaskStatus
+from core.speech_speed import SpeechSpeed, apply_job_speed
+from core.tts.direction import apply_direction, directed_batch
 from core.audio_storage import save_segment_audio, load_segment_audio, is_file_path
 from db.database import get_job, update_job, create_job, update_job_status
 from db.models import JobUpdate, JobCreate, SubtitleSegmentData
@@ -33,7 +35,8 @@ async def create_subtitle_task(
     output_format: str = Form("mp3"),
     voice_description: Optional[str] = Form(None),
     language: Optional[str] = Form(None),
-    job_id: Optional[int] = Form(None)
+    job_id: Optional[int] = Form(None),
+    follow_accent: bool = Form(True)
 ):
     """Creates a background task for timed subtitle voiceover generation."""
     
@@ -81,7 +84,8 @@ async def create_subtitle_task(
                                 text=getattr(seg, "text", "")
                             ),
                             "audio_bytes": audio_bytes,
-                            "audio_path": audio_path
+                            "audio_path": audio_path,
+                            "direction": getattr(seg, "direction", None)
                         })
             except Exception as e:
                 print(f"[Tasks] Warning: Failed to load from DB for job_id {job_id}: {e}")
@@ -133,6 +137,19 @@ async def create_subtitle_task(
                 raise HTTPException(status_code=400, detail="Either job_id, subtitle_file or subtitle_segments is required")
 
         total_items = len(job_segments)
+        directions = {item["segment"].index: item.get("direction") for item in job_segments}
+
+        def _synthesize(segments: list, device: str | None = None) -> list[bytes]:
+            """Blocking synthesis of some segments, each with its own direction."""
+            def run(batch_texts, description):
+                if device:
+                    return tts_engine.synthesize_batch_on_device(
+                        batch_texts, model_name, device, None, voice_id, description, language,
+                        follow_accent=follow_accent)
+                return tts_engine.synthesize_batch(
+                    batch_texts, model_name, None, voice_id, description, language, follow_accent=follow_accent)
+            return directed_batch(run, [s.text for s in segments], [directions.get(s.index) for s in segments],
+                                  model_name, voice_description)
 
         def _get_model_config(model_name: str):
             cfg = get_model_config(model_name)
@@ -239,12 +256,7 @@ async def create_subtitle_task(
                                   f"{[d for _, d in chunks]}")
 
                         async def _synth_chunk(items: list, device: str) -> list[bytes]:
-                            chunk_texts = [seg.text for _, seg in items]
-                            return await asyncio.to_thread(
-                                tts_engine.synthesize_batch_on_device,
-                                chunk_texts, model_name, device,
-                                None, voice_id, voice_description, language
-                            )
+                            return await asyncio.to_thread(_synthesize, [seg for _, seg in items], device)
 
                         results_per_chunk = await asyncio.gather(
                             *[_synth_chunk(items, dev) for items, dev in chunks]
@@ -255,10 +267,7 @@ async def create_subtitle_task(
                         wav_bytes_list = None  # already stored above
                     else:
                         # --- Single-GPU branch (original behaviour) ---
-                        wav_bytes_list = await asyncio.to_thread(
-                            tts_engine.synthesize_batch, texts, model_name, None,
-                            voice_id, voice_description, language
-                        )
+                        wav_bytes_list = await asyncio.to_thread(_synthesize, [seg for _, seg in to_generate])
                         for (j, _), wav_bytes in zip(to_generate, wav_bytes_list):
                             generated_audios[j] = wav_bytes
 
@@ -291,9 +300,12 @@ async def create_subtitle_task(
                     # Use skip_cleanup=True for Qwen to avoid N×flush; we flush once after the loop
                     for j, seg in to_generate:
                         try:
+                            text, description = apply_direction(
+                                seg.text, directions.get(seg.index), model_name, voice_description)
                             wav_bytes = await asyncio.to_thread(
-                                tts_engine.synthesize, seg.text, model_name, None, voice_id, voice_description, language,
-                                True  # skip_cleanup — single flush below
+                                tts_engine.synthesize, text, model_name, None, voice_id, description, language,
+                                True,  # skip_cleanup — single flush below
+                                follow_accent=follow_accent
                             )
                             generated_audios[j] = wav_bytes
                         except Exception as inner_e:
@@ -400,6 +412,12 @@ async def create_subtitle_task(
             "current_item": total_items, 
             "message": "Finalizing audio file..."
         }
+        # Read the job again: the speed may have been changed while generating.
+        adjusted = await asyncio.to_thread(
+            apply_job_speed, get_job(job_id) if job_id else None,
+            {seg.index: wav for seg, wav in segments_with_audio}
+        )
+        segments_with_audio = [(seg, adjusted[seg.index]) for seg, _ in segments_with_audio]
         final_audio_bytes = await asyncio.to_thread(align_subtitles_audio, segments_with_audio, output_format)
         
         # PERSISTENCE
@@ -431,9 +449,16 @@ async def create_generation_task(
     speaker_voice_map: str = Form("{}"),
     model_name: str = Form("Qwen3-TTS-12Hz-1.7B-Base"),
     voice_description: Optional[str] = Form(None),
-    language: Optional[str] = Form(None)
+    language: Optional[str] = Form(None),
+    speed: Optional[str] = Form(None),
+    follow_accent: bool = Form(True)
 ):
     """Creates a background task for untimed script voiceover generation."""
+    try:
+        speech_speed = SpeechSpeed.model_validate_json(speed) if speed else None
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid speed: {e}")
+
     content_str = None
     if script_file:
         if not script_file.filename.endswith((".txt", ".md", ".srt", ".vtt")):
@@ -493,6 +518,8 @@ async def create_generation_task(
         model_name=model_name,
         language=language,
         workflow_type="script",
+        speed=speech_speed,
+        follow_accent=follow_accent,
         notes=json.dumps({
             "speaker_voice_map": speaker_voice_map_dict,
             "raw_script": content_str,
@@ -606,7 +633,8 @@ async def create_generation_task(
 
             try:
                 wav_list = await asyncio.to_thread(
-                    tts_engine.synthesize_batch, batch_texts, model_name, None, voice_id, voice_description, language
+                    tts_engine.synthesize_batch, batch_texts, model_name, None, voice_id, voice_description, language,
+                    follow_accent=follow_accent
                 )
                 for k, wav_bytes in zip(batch_indices, wav_list):
                     yield _line_completed(k, wav_bytes)
@@ -626,7 +654,8 @@ async def create_generation_task(
                     }
                     try:
                         wav_bytes = await asyncio.to_thread(
-                            tts_engine.synthesize, script_lines[k].text, model_name, None, voice_id, voice_description, language
+                            tts_engine.synthesize, script_lines[k].text, model_name, None, voice_id, voice_description, language,
+                            follow_accent=follow_accent
                         )
                         yield _line_completed(k, wav_bytes)
                     except Exception as inner_e:
@@ -667,7 +696,10 @@ async def create_generation_task(
                 buf = io.BytesIO()
                 _AS.silent(duration=500).export(buf, format="wav")
                 lines_with_audio[k] = buf.getvalue()
-        final_audio_bytes = await asyncio.to_thread(align_script_audio, lines_with_audio)
+        adjusted = await asyncio.to_thread(
+            apply_job_speed, get_job(job_id), {k + 1: wav for k, wav in enumerate(lines_with_audio)}
+        )
+        final_audio_bytes = await asyncio.to_thread(align_script_audio, list(adjusted.values()))
         
         # PERSISTENCE
         audio_filename = None

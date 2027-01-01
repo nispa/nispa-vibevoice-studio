@@ -1,3 +1,5 @@
+import type { Direction } from '../../../../types/direction';
+
 export interface Segment {
     index: number;
     start_ms: number;
@@ -7,6 +9,7 @@ export interface Segment {
     original_text?: string | null;
     audioUrl?: string;
     isApproved?: boolean;
+    direction?: Direction | null;
 }
 
 export interface SubtitleEditorModalProps {

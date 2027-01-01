@@ -1,4 +1,5 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { JobReviewModal } from './JobReviewModal';
 import { useSubtitleContext } from '../context/SubtitleContext';
@@ -21,6 +22,7 @@ const segments: SubtitleSegment[] = [
 
 describe('JobReviewModal regeneration', () => {
     const setAudioUrl = vi.fn();
+    const changeSpeed = vi.fn();
     const checkJobAudio = vi.fn().mockResolvedValue(undefined);
     const setCurrentAudioUrl = vi.fn();
     const updateJob = vi.fn().mockResolvedValue(undefined);
@@ -35,12 +37,18 @@ describe('JobReviewModal regeneration', () => {
             selectedLanguage: 'en',
             setCurrentAudioUrl,
             voiceDescription: '',
+            followAccent: false,
             audioIssues: { missing: new Set(), silent: new Set() },
             checkJobAudio,
+            timings: new Map([[1, { index: 1, natural_wpm: 120, wpm: 150, factor: 1.25, duration_ms: 4000, limited: false }]]),
+            speed: { mode: 'natural' },
+            changeSpeed,
+            isApplyingSpeed: false,
         } as unknown as ReturnType<typeof useSubtitleContext>);
         vi.mocked(useGlobalContext).mockReturnValue({
             audioUrl: 'http://api/outputs/subtitle_voiceover_20261111.wav',
             setAudioUrl,
+            models: [{ id: 'higgs', emotions: ['anger', 'awe'], styles: ['whispering'] }],
         } as unknown as ReturnType<typeof useGlobalContext>);
         vi.mocked(ttsApi.generateSegment).mockResolvedValue({
             audio_base64: 'AAAA',
@@ -107,6 +115,44 @@ describe('JobReviewModal regeneration', () => {
         // A regenerated segment is checked again once saved.
         fireEvent.click(screen.getAllByTitle('Regenerate this segment')[1]);
         await waitFor(() => expect(checkJobAudio).toHaveBeenCalledWith(5));
+    });
+
+    it('saves the speed of one segment and passes the general one to the job', async () => {
+        render(<JobReviewModal isOpen onClose={vi.fn()} jobId={5} jobName="job.srt" segments={segments} />);
+        expect(screen.getByText(/120 → 150 wpm \(×1\.25\)/)).toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('General speech speed'), { target: { value: 'fit' } });
+        expect(changeSpeed).toHaveBeenCalledWith({ mode: 'fit' });
+        expect(updateJob).not.toHaveBeenCalled();
+
+        fireEvent.change(screen.getByLabelText('Speed of segment 1'), { target: { value: 'wpm' } });
+        await waitFor(() => expect(ttsApi.rebuildFinalAudio).toHaveBeenCalled());
+        expect(updateJob.mock.calls[0][1].modified_segments[0].speed).toEqual({ mode: 'wpm', wpm: 150 });
+        expect(ttsApi.generateSegment).not.toHaveBeenCalled();
+    });
+
+    it('saves an emotion without rebuilding and sends it when the segment is regenerated', async () => {
+        const higgs = [{ ...segments[0], model_name: 'higgs' }];
+        const Harness = () => {
+            const [segs, setSegs] = useState<SubtitleSegment[]>(higgs);
+            vi.mocked(useSubtitleContext).mockReturnValue({
+                ...vi.mocked(useSubtitleContext)(), setSubtitleSegments: setSegs,
+            } as unknown as ReturnType<typeof useSubtitleContext>);
+            return <JobReviewModal isOpen onClose={vi.fn()} jobId={5} jobName="job.srt" segments={segs} />;
+        };
+        render(<Harness />);
+
+        fireEvent.change(screen.getByLabelText('Emotion of segment 1'), { target: { value: 'anger' } });
+        expect(await screen.findByText('Regenerate to hear it')).toBeInTheDocument();
+        await waitFor(() => expect(updateJob).toHaveBeenCalledTimes(1));
+        expect(updateJob.mock.calls[0][1].modified_segments[0].direction).toEqual({ emotion: 'anger', style: null });
+        expect(ttsApi.rebuildFinalAudio).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByTitle('Regenerate this segment'));
+        await waitFor(() => expect(screen.queryByText('Regenerate to hear it')).not.toBeInTheDocument());
+        const fd = vi.mocked(ttsApi.generateSegment).mock.calls[0][0];
+        expect(JSON.parse(fd.get('direction') as string)).toEqual({ emotion: 'anger', style: null });
+        expect(fd.get('follow_accent')).toBe('false');
     });
 
     it('reports a rebuild failure without losing the regenerated segment', async () => {

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import type { Segment } from './types';
+import type { Direction } from '../../../../types/direction';
 import { parseTimeToMs } from './utils';
 import { ttsApi } from '../../../../services/ttsApi';
 import { showToast } from '../../../../utils/uiEvents';
@@ -15,6 +16,12 @@ export const useSubtitleEditor = (initialSegments: Segment[], onSegmentsSave: (s
     const handleTextChange = (index: number, newText: string) => {
         const updated = [...segments];
         updated[index] = { ...updated[index], text: newText, isApproved: false };
+        setSegments(updated);
+    };
+
+    const handleDirectionChange = (index: number, direction: Direction | null) => {
+        const updated = [...segments];
+        updated[index] = { ...updated[index], direction };
         setSegments(updated);
     };
 
@@ -123,6 +130,7 @@ export const useSubtitleEditor = (initialSegments: Segment[], onSegmentsSave: (s
         segments,
         isFinalizing,
         handleTextChange,
+        handleDirectionChange,
         handleAudioUpdated,
         handleApprovalToggle,
         handleStartTimeChange,

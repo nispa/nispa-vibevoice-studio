@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routers import jobs as jobs_router
+from db.models import SubtitleSegmentData
 
 
 @pytest.fixture
@@ -28,10 +29,11 @@ def update_status():
 
 def _job(seg_paths, workflow_type="subtitle"):
     segs = [
-        {"index": i, "start_ms": i * 1000, "end_ms": i * 1000 + 900, "text": f"line {i}", "audioUrl": p}
+        SubtitleSegmentData(index=i, start_ms=i * 1000, end_ms=i * 1000 + 900, text=f"line {i}", audioUrl=p)
         for i, p in enumerate(seg_paths)
     ]
-    return SimpleNamespace(modified_segments=segs, subtitle_segments=[], workflow_type=workflow_type, status="completed")
+    return SimpleNamespace(modified_segments=segs, subtitle_segments=[], workflow_type=workflow_type,
+                           status="completed", speed=None)
 
 
 def test_finalize_persist_writes_current_segments_to_outputs(client, tmp_path, update_status):
@@ -106,7 +108,6 @@ def test_finalize_rejects_unknown_format(client):
 
 
 def test_segment_model_keeps_voice_description_and_accepts_legacy_rows():
-    from db.models import SubtitleSegmentData
     seg = SubtitleSegmentData(index=1, start_ms=0, end_ms=10, text="hi",
                               model_name="qwen3-1.7b-voicedesign", voice_description="calm UK male")
     assert seg.model_dump()["voice_description"] == "calm UK male"

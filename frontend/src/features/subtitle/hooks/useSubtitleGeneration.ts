@@ -43,6 +43,7 @@ export const useSubtitleGeneration = () => {
         setSubtitleSegments,
         saveJobDraft,
         checkJobAudio,
+        followAccent,
         setGenerationProgress: setProgress,
         setGeneratedSegments,
         setCurrentTaskId,
@@ -313,6 +314,7 @@ export const useSubtitleGeneration = () => {
         formData.append('group_by_punctuation', groupByPunctuation.toString());
         formData.append('output_format', outputFormat);
         formData.append('language', selectedLanguage);
+        formData.append('follow_accent', String(followAccent));
 
         if (supportsVoiceDesign && voiceDescription) {
             formData.append('voice_description', voiceDescription);

@@ -29,12 +29,12 @@ export const JobArchivePanel: React.FC<JobArchivePanelProps> = ({ onLoadJob }) =
     );
 
     return (
-        <div className="bg-slate-800/20 border border-slate-700/50 rounded-xl overflow-hidden flex flex-col h-full min-h-[400px]">
-            {/* ... header and search ... */}
+        <div className="bg-slate-800/20 border border-slate-700/50 rounded-xl overflow-hidden flex flex-col h-[420px]">
             <div className="p-4 border-b border-slate-700/50 bg-slate-800/40 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                     <History size={18} className="text-amber-400" />
                     <h3 className="font-semibold text-slate-200">Recent Jobs</h3>
+                    <span className="text-xs text-slate-500">({filteredJobs.length})</span>
                 </div>
                 <button 
                     onClick={loadJobs}
@@ -59,7 +59,12 @@ export const JobArchivePanel: React.FC<JobArchivePanelProps> = ({ onLoadJob }) =
             </div>
 
             {/* List */}
-            <div className="flex-1 overflow-auto p-3 space-y-3 scrollbar-thin scrollbar-thumb-slate-700">
+            <div
+                role="region"
+                aria-label="Recent jobs"
+                tabIndex={0}
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-2 [scrollbar-width:thin] outline-none focus-visible:ring-1 focus-visible:ring-indigo-500/50"
+            >
                 {loading && jobs.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-32 text-slate-500 text-sm italic">
                         <RefreshCw size={24} className="animate-spin mb-2 opacity-20" />

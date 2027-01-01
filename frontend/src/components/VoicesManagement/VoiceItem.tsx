@@ -1,5 +1,5 @@
 import React from 'react';
-import { Wand2, Trash2, CheckCircle2 } from 'lucide-react';
+import { Captions, Loader2, Wand2, Trash2, CheckCircle2 } from 'lucide-react';
 import { AudioWaveformPlayer } from '../ui/AudioWaveformPlayer';
 import { API_BASE_URL } from '../../services/apiClient';
 import type { Voice } from '../../context/GlobalContext';
@@ -11,6 +11,8 @@ interface VoiceItemProps {
     setEditingId: (id: string | null) => void;
     setEditText: (text: string) => void;
     handleSaveTranscription: (voiceId: string) => void;
+    transcribingId: string | null;
+    handleTranscribe: (voiceId: string) => void;
     handleReprocess: (voice: Voice) => void;
     handleDelete: (voiceId: string) => void;
 }
@@ -22,6 +24,8 @@ export const VoiceItem: React.FC<VoiceItemProps> = ({
     setEditingId,
     setEditText,
     handleSaveTranscription,
+    transcribingId,
+    handleTranscribe,
     handleReprocess,
     handleDelete
 }) => {
@@ -64,6 +68,15 @@ export const VoiceItem: React.FC<VoiceItemProps> = ({
                             <p className="text-[10px] text-slate-400 line-clamp-1 italic bg-slate-900/30 px-2 py-1 rounded flex-1">
                                 {voice.transcription ? `"${voice.transcription}"` : "No transcription"}
                             </p>
+                            <button
+                                onClick={() => handleTranscribe(voice.id)}
+                                disabled={transcribingId !== null}
+                                className="flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold text-teal-300 bg-teal-500/10 border border-teal-500/20 hover:bg-teal-500/20 transition-colors disabled:opacity-50"
+                                title="Transcribe this recording locally; you check the text before saving"
+                            >
+                                {transcribingId === voice.id ? <Loader2 size={12} className="animate-spin" /> : <Captions size={12} />}
+                                {transcribingId === voice.id ? 'Transcribing...' : 'Transcribe'}
+                            </button>
                             <button 
                                 onClick={() => {
                                     setEditingId(voice.id);

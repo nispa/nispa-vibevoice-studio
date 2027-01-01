@@ -1,6 +1,7 @@
 """Checks whether the audio of job segments exists, can be read and contains speech."""
 import base64
 import io
+from dataclasses import dataclass
 from typing import Literal, Optional, Tuple
 
 import numpy as np
@@ -17,22 +18,33 @@ ACTIVE_FRAME_DBFS = -45.0
 MIN_ACTIVE_SEC = 0.1
 
 
-def classify_wav(data: bytes) -> AudioState:
+@dataclass(frozen=True)
+class AudioInfo:
+    """State of a WAV, its duration, and the part between the first and last audible sound."""
+    state: AudioState
+    duration_sec: float = 0.0
+    speech_sec: float = 0.0
+
+
+def analyze_wav(data: bytes) -> AudioInfo:
     """'missing' when unreadable or empty, 'silent' when there is no audible signal."""
     try:
         samples, rate = sf.read(io.BytesIO(data), dtype="float32", always_2d=True)
     except (sf.SoundFileError, ValueError):
-        return "missing"
+        return AudioInfo("missing")
     if len(samples) == 0:
-        return "missing"
+        return AudioInfo("missing")
+    duration = len(samples) / rate
     mono = samples.mean(axis=1)
     frame = max(1, int(rate * FRAME_SEC))
     count = len(mono) // frame
     if count == 0:
-        return "silent"
+        return AudioInfo("silent", duration)
     rms = np.sqrt((mono[:count * frame].reshape(count, frame) ** 2).mean(axis=1))
-    active_sec = np.count_nonzero(rms > 10 ** (ACTIVE_FRAME_DBFS / 20)) * FRAME_SEC
-    return "ok" if active_sec >= MIN_ACTIVE_SEC else "silent"
+    active = np.flatnonzero(rms > 10 ** (ACTIVE_FRAME_DBFS / 20))
+    if len(active) * FRAME_SEC < MIN_ACTIVE_SEC:
+        return AudioInfo("silent", duration)
+    return AudioInfo("ok", duration, float(active[-1] - active[0] + 1) * FRAME_SEC)
 
 
 def _read_reference(audio_url: Optional[str]) -> Optional[bytes]:
@@ -53,20 +65,20 @@ def _read_reference(audio_url: Optional[str]) -> Optional[bytes]:
 
 
 def check_segment(original_filename: str, job_id: int, index: int,
-                  audio_url: Optional[str]) -> Tuple[Optional[str], AudioState]:
+                  audio_url: Optional[str]) -> Tuple[Optional[str], AudioInfo]:
     """
-    Returns the reference to use and its state. A lost or unreadable reference
+    Returns the reference to use and the analysis of its audio. A lost or unreadable reference
     is replaced by the WAV saved for the segment, when there is a readable one.
     """
     data = _read_reference(audio_url)
-    state = classify_wav(data) if data is not None else "missing"
-    if state != "missing":
-        return audio_url, state
+    info = analyze_wav(data) if data is not None else AudioInfo("missing")
+    if info.state != "missing":
+        return audio_url, info
 
     saved = find_segment_audio(original_filename, job_id, index)
     if saved and saved != audio_url:
         data = _read_reference(saved)
-        saved_state = classify_wav(data) if data is not None else "missing"
-        if saved_state != "missing":
-            return saved, saved_state
-    return audio_url, "missing"
+        info = analyze_wav(data) if data is not None else AudioInfo("missing")
+        if info.state != "missing":
+            return saved, info
+    return audio_url, AudioInfo("missing")

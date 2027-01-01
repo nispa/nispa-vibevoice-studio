@@ -2,6 +2,9 @@ from datetime import datetime
 from typing import Optional, List
 from pydantic import BaseModel
 
+from core.speech_speed import SegmentTiming, SpeechSpeed
+from core.tts.direction import Direction
+
 class SubtitleSegmentData(BaseModel):
     """
     Data model for an individual subtitle segment.
@@ -20,6 +23,8 @@ class SubtitleSegmentData(BaseModel):
         voice_description (Optional[str]): Voice Design prompt used for this segment, if any.
         language (Optional[str]): Target language of this segment.
         isApproved (Optional[bool]): Whether the user has verified this segment.
+        speed (Optional[SpeechSpeed]): Speech speed of this segment; None follows the job.
+        direction (Optional[Direction]): Emotion and style requested for this segment.
     """
     index: int
     start_ms: int
@@ -33,6 +38,8 @@ class SubtitleSegmentData(BaseModel):
     voice_description: Optional[str] = None
     language: Optional[str] = None
     isApproved: Optional[bool] = False
+    speed: Optional[SpeechSpeed] = None
+    direction: Optional[Direction] = None
     
     class Config:
         extra = "ignore"
@@ -62,6 +69,8 @@ class JobCreate(BaseModel):
     group_by_punctuation: bool = False
     notes: Optional[str] = None
     workflow_type: Optional[str] = "subtitle"
+    speed: Optional[SpeechSpeed] = None
+    follow_accent: bool = True
 
 class JobUpdate(BaseModel):
     """
@@ -80,6 +89,8 @@ class JobUpdate(BaseModel):
     voice_id: Optional[str] = None
     model_name: Optional[str] = None
     workflow_type: Optional[str] = None
+    speed: Optional[SpeechSpeed] = None
+    follow_accent: Optional[bool] = None
 
 class JobResponse(BaseModel):
     """
@@ -116,6 +127,8 @@ class JobResponse(BaseModel):
     updated_at: str
     status: str
     workflow_type: Optional[str] = "subtitle"
+    speed: Optional[SpeechSpeed] = None
+    follow_accent: bool = True
 
 class JobRelinkResponse(BaseModel):
     """
@@ -126,11 +139,13 @@ class JobRelinkResponse(BaseModel):
         relinked (List[int]): Indexes of the segments whose audio was re-attached.
         missing (List[int]): Indexes of the segments without readable audio.
         silent (List[int]): Indexes of the segments whose audio has no audible signal.
+        timings (List[SegmentTiming]): Speed and duration of the segments that have audio.
     """
     job: JobResponse
     relinked: List[int]
     missing: List[int]
     silent: List[int]
+    timings: List[SegmentTiming] = []
 
 class JobLiteResponse(BaseModel):
     """

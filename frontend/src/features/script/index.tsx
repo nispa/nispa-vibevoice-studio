@@ -9,6 +9,8 @@ import { ScriptProvider, useScriptContext } from './context/ScriptContext';
 import { useScriptGeneration } from '../../hooks/useScriptGeneration';
 import ScriptInputArea from '../../components/script/ScriptInputArea';
 import { useGlobalContext } from '../../context/GlobalContext';
+import { FollowAccentPanel } from '../../components/ui/FollowAccentPanel';
+import { GeneralSpeedPanel } from '../../components/ui/GeneralSpeedPanel';
 import { JobAudioActions } from '../../components/JobAudioActions';
 import { JobReviewView } from '../subtitle/components/JobReviewModal';
 import { jobsApi } from '../../services/jobsApi';
@@ -33,7 +35,9 @@ function ScriptModeInner() {
         voiceDescription, setVoiceDescription,
         errorMsg,
         loadedJob, jobSegments, setJobSegments,
-        audioIssues, isCheckingAudio, checkJobAudio
+        audioIssues, timings, isCheckingAudio, checkJobAudio,
+        speed, changeSpeed, isApplyingSpeed,
+        followAccent, changeFollowAccent
     } = useScriptContext();
     const [showReviewModal, setShowReviewModal] = useState(false);
 
@@ -87,8 +91,13 @@ function ScriptModeInner() {
                         model: selectedModel,
                         language: selectedLanguage,
                         voiceDescription,
+                        followAccent,
                         audioIssues,
                         checkJobAudio,
+                        timings,
+                        speed,
+                        changeSpeed,
+                        isApplyingSpeed,
                         segmentLabel: seg => seg.original_text || 'Speaker',
                     }}
                 />
@@ -155,6 +164,12 @@ function ScriptModeInner() {
                             selectedLanguage={selectedLanguage}
                             onLanguageSelect={setSelectedLanguage}
                         />
+
+                        {models.find(m => m.id === selectedModel)?.supports_follow_accent && (
+                            <FollowAccentPanel checked={followAccent ?? true} onChange={changeFollowAccent} disabled={isProcessing} />
+                        )}
+
+                        <GeneralSpeedPanel value={speed} onChange={changeSpeed} disabled={isProcessing} />
 
                         {/* Voice Design (Conditional) */}
                         {models.find(m => m.id === selectedModel)?.supports_voice_design && (

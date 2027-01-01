@@ -13,6 +13,9 @@ from core.parser import parse_subtitles, parse_script, group_subtitles_by_punctu
 from core.tts_provider import tts_engine
 from core.aligner import align_subtitles_audio, align_script_audio
 from core.queue_manager import queue_manager, TaskStatus
+from core.speech_speed import target_duration_sec
+from core.tts.direction import Direction, apply_direction
+from db.database import get_job
 
 router = APIRouter(prefix="/api")
 
@@ -191,6 +194,8 @@ async def generate_single_segment(
     job_id: Optional[int] = Form(None),
     segment_index: Optional[int] = Form(None),
     original_filename: Optional[str] = Form(None),
+    follow_accent: bool = Form(True),
+    direction: Optional[str] = Form(None),
 ):
     """Generates audio for a single text segment.
 
@@ -198,9 +203,25 @@ async def generate_single_segment(
     to disk and returns the file path alongside the base64 (for immediate playback).
     """
     try:
+        acting = Direction.model_validate_json(direction) if direction else None
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid direction: {e}")
+
+    try:
         import base64
+        # Models that can control their duration generate at the saved speed, which
+        # sounds better than stretching the audio afterwards.
+        options = {"follow_accent": follow_accent}
+        job = get_job(job_id) if job_id is not None else None
+        segment = next((s for s in job.modified_segments if s.index == segment_index), None) if job else None
+        if segment:
+            duration_sec = target_duration_sec(text, job.speed, segment.speed)
+            if duration_sec is not None:
+                options["duration_sec"] = duration_sec
+
+        spoken_text, description = apply_direction(text, acting, model_name, voice_description)
         wav_bytes = await asyncio.to_thread(
-            tts_engine.synthesize, text, model_name, None, voice_id, voice_description, language
+            tts_engine.synthesize, spoken_text, model_name, None, voice_id, description, language, **options
         )
         audio_b64 = base64.b64encode(wav_bytes).decode('utf-8')
 

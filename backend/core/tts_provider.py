@@ -150,34 +150,48 @@ class MultiModelProvider(TTSProvider):
 
     def synthesize(self, text: str, model_name: str, reference_audio_path: Optional[str] = None,
                    voice_id: Optional[str] = None, voice_description: Optional[str] = None,
-                   language: Optional[str] = None, skip_cleanup: bool = False) -> bytes:
+                   language: Optional[str] = None, skip_cleanup: bool = False,
+                   duration_sec: Optional[float] = None, follow_accent: bool = True) -> bytes:
+        """
+        `duration_sec` and `follow_accent` are used only by the models that support them.
+        With `follow_accent` off, the reference transcript is ignored.
+        """
         provider, caps = self._resolve_provider(model_name)
+        options = self._accent_option(caps, follow_accent)
+        if duration_sec is not None and caps.supports_duration_control:
+            options["duration_sec"] = duration_sec
         if caps.provider_id == "qwen":
             return provider.synthesize(text, model_name, reference_audio_path, voice_id,
-                                       voice_description, language, skip_cleanup=skip_cleanup)
+                                       voice_description, language, skip_cleanup=skip_cleanup, **options)
         return provider.synthesize(text, model_name, reference_audio_path, voice_id,
-                                   voice_description, language)
+                                   voice_description, language, **options)
+
+    @staticmethod
+    def _accent_option(caps, follow_accent: bool) -> dict:
+        return {"follow_accent": False} if caps.supports_follow_accent and not follow_accent else {}
 
     def synthesize_batch(self, texts: list[str], model_name: str,
                          reference_audio_path: Optional[str] = None,
                          voice_id: Optional[str] = None, voice_description: Optional[str] = None,
-                         language: Optional[str] = None) -> list[bytes]:
-        provider, _ = self._resolve_provider(model_name)
+                         language: Optional[str] = None, follow_accent: bool = True) -> list[bytes]:
+        provider, caps = self._resolve_provider(model_name)
         return provider.synthesize_batch(texts, model_name, reference_audio_path, voice_id,
-                                         voice_description, language)
+                                         voice_description, language, **self._accent_option(caps, follow_accent))
 
     def synthesize_batch_on_device(self, texts: list[str], model_name: str, device: str,
                                    reference_audio_path: Optional[str] = None,
                                    voice_id: Optional[str] = None,
                                    voice_description: Optional[str] = None,
-                                   language: Optional[str] = None) -> list[bytes]:
+                                   language: Optional[str] = None,
+                                   follow_accent: bool = True) -> list[bytes]:
         """
         Runs synthesize_batch on the provider bound to the specified device.
         Used by multi-GPU parallelism in tasks.py.
         """
-        provider, _ = self._resolve_provider(model_name, device=device)
+        provider, caps = self._resolve_provider(model_name, device=device)
         return provider.synthesize_batch(texts, model_name, reference_audio_path,
-                                         voice_id, voice_description, language)
+                                         voice_id, voice_description, language,
+                                         **self._accent_option(caps, follow_accent))
 
 
 # Global provider instance

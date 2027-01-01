@@ -4,6 +4,8 @@ import VoiceSelector from '../../../components/ui/VoiceSelector';
 import ModelSelector from '../../../components/ui/ModelSelector';
 import LanguageSelector from '../../../components/ui/LanguageSelector';
 import { GenerationProgressDisplay } from './GenerationProgressDisplay';
+import { FollowAccentPanel } from '../../../components/ui/FollowAccentPanel';
+import { GeneralSpeedPanel } from '../../../components/ui/GeneralSpeedPanel';
 import { JobAudioActions } from '../../../components/JobAudioActions';
 import { useSubtitleContext } from '../context/SubtitleContext';
 import { useGlobalContext } from '../../../context/GlobalContext';
@@ -43,7 +45,11 @@ export const GenerationControls: React.FC = () => {
         loadedJobId,
         audioIssues,
         isCheckingAudio,
-        checkJobAudio
+        checkJobAudio,
+        speed,
+        changeSpeed,
+        followAccent,
+        changeFollowAccent
     } = useSubtitleContext();
 
     const {
@@ -99,8 +105,14 @@ export const GenerationControls: React.FC = () => {
                 </div>
             )}
 
+            {models.find(m => m.id === selectedModel)?.supports_follow_accent && (
+                <FollowAccentPanel checked={followAccent} onChange={changeFollowAccent} disabled={isProcessing} />
+            )}
+
+            <GeneralSpeedPanel value={speed} onChange={changeSpeed} allowFit disabled={isProcessing} />
+
             {/* 6. Output Format */}
-            <div className="space-y-3">
+            <div className="space-y-3 mt-4">
                 <div className="flex items-center gap-2 px-1">
                     <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Output Format</h4>
                 </div>

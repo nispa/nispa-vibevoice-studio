@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Globe, Loader2, Trash2 } from 'lucide-react';
 import { useTranslationContext } from '../../context/TranslationContext';
+import { DirectionControl } from '../../../../components/ui/DirectionControl';
+import type { Direction } from '../../../../types/direction';
 import type { Segment } from './types';
 import { formatMsToTime } from './utils';
 import { ttsApi } from '../../../../services/ttsApi';
@@ -9,6 +11,9 @@ interface SubtitleSegmentRowProps {
     segment: Segment;
     index: number;
     onTextChange: (index: number, text: string) => void;
+    emotions: string[];
+    styles: string[];
+    onDirectionChange: (index: number, direction: Direction | null) => void;
     onStartTimeChange: (index: number, time: string) => void;
     onEndTimeChange: (index: number, time: string) => void;
     onDelete: (index: number) => void;
@@ -19,6 +24,9 @@ export const SubtitleSegmentRow: React.FC<SubtitleSegmentRowProps> = React.memo(
     segment,
     index,
     onTextChange,
+    emotions,
+    styles,
+    onDirectionChange,
     onStartTimeChange,
     onEndTimeChange,
     onDelete,
@@ -104,6 +112,14 @@ export const SubtitleSegmentRow: React.FC<SubtitleSegmentRowProps> = React.memo(
                 onChange={(e) => onTextChange(index, e.target.value)}
                 className="w-full px-4 py-3 bg-slate-950/50 border border-slate-700/50 text-slate-200 rounded-xl text-sm resize-none focus:border-indigo-500/50 transition min-h-[80px]"
                 placeholder="Subtitle text..."
+            />
+
+            <DirectionControl
+                target={`segment ${segment.index}`}
+                value={segment.direction}
+                onChange={direction => onDirectionChange(index, direction)}
+                emotions={emotions}
+                styles={styles}
             />
         </div>
     );

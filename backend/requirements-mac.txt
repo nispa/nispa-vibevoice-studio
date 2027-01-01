@@ -21,3 +21,5 @@ sacremoses
 phonemizer
 soundfile
 audio_utils
+# Runs the voice transcriber (TinyASR) in a sandbox
+wasmtime==51.0.0

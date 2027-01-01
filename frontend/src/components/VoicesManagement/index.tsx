@@ -31,6 +31,8 @@ export const VoicesManagementModal: React.FC<VoicesManagementModalProps> = ({ is
         handleDelete,
         handleReprocess,
         handleSaveTranscription,
+        transcribingId,
+        handleTranscribe,
         handleFileChange,
         refreshTtsData
     } = useVoicesManagement();
@@ -101,6 +103,8 @@ export const VoicesManagementModal: React.FC<VoicesManagementModalProps> = ({ is
                                         setEditingId={setEditingId}
                                         setEditText={setEditText}
                                         handleSaveTranscription={handleSaveTranscription}
+                                        transcribingId={transcribingId}
+                                        handleTranscribe={handleTranscribe}
                                         handleReprocess={handleReprocess}
                                         handleDelete={handleDelete}
                                     />

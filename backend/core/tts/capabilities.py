@@ -20,6 +20,9 @@ class ModelCapabilities(BaseModel):
     supports_voice_clone: bool = Field(default=False, description="Whether zero-shot voice cloning is supported")
     supports_voice_design: bool = Field(default=False, description="Whether voice description/design is supported")
     supports_emotion_tags: bool = Field(default=False, description="Whether inline emotion and style tags are supported")
+    supports_follow_accent: bool = Field(default=False, description="Whether the reference transcript is optional and, when used, makes the output follow the accent of the reference")
+    direction_mode: Literal["none", "tags", "instruct"] = Field(default="none", description="How an emotion and a style can be requested: inline tags, a text instruction, or not at all")
+    supports_duration_control: bool = Field(default=False, description="Whether the output duration can be requested at generation time")
     inline_tags: List[InlineTag] = Field(default_factory=list, description="Supported inline non-verbal controls")
     inline_tag_guidance: Optional[str] = None
     supports_batch: bool = Field(default=False, description="Whether native batch inference is supported")

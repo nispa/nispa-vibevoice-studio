@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { Download, Copy, Trash2, Music } from 'lucide-react';
 import type { Job } from '../../hooks/useJobArchive';
+import { API_BASE_URL } from '../../services/apiClient';
 import { AudioWaveformPlayer } from '../ui/AudioWaveformPlayer';
 
 interface JobTableRowProps {
@@ -55,53 +56,56 @@ export const JobTableRow = memo(({
     const hasAudio = job.modified_segments?.some(s => s.audioUrl?.startsWith('data:audio/') || s.audioUrl?.startsWith('data/audio-rendering/')) ||
                      job.subtitle_segments?.some(s => s.audioUrl?.startsWith('data:audio/') || s.audioUrl?.startsWith('data/audio-rendering/'));
 
+    // A rebuilt final file keeps its name: the version avoids a cached copy.
+    const audioUrl = job.audio_url && `${job.audio_url.startsWith('http') ? '' : API_BASE_URL}${job.audio_url}?v=${encodeURIComponent(job.updated_at)}`;
+
     return (
         <div className="bg-slate-800/40 border border-slate-700/30 rounded-lg overflow-hidden">
             {/* Job Header */}
             <div
-                className="p-4 flex items-center justify-between gap-4 cursor-pointer hover:bg-slate-800/60 transition"
+                className="p-3 flex items-center justify-between gap-2 cursor-pointer hover:bg-slate-800/60 transition"
                 onClick={onToggleExpand}
             >
                 <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-3 mb-2">
-                        <span className={`inline-block px-2 py-1 text-xs font-bold rounded border ${getStatusColor(job.status)}`}>
+                    <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                        <span className={`inline-block px-1.5 py-0.5 text-[10px] font-bold rounded border ${getStatusColor(job.status)}`}>
                             {job.status.toUpperCase()}
                         </span>
                         {hasAudio && (
-                             <span className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2 py-1 text-xs font-bold rounded flex items-center gap-1 shadow-[0_0_10px_rgba(16,185,129,0.1)]">
+                             <span className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-bold rounded flex items-center gap-1 shadow-[0_0_10px_rgba(16,185,129,0.1)]">
                                 <Music size={10} /> AUDIO SAVED
                              </span>
                         )}
                         {isTranslated && (
-                             <span className="bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 px-2 py-1 text-xs font-bold rounded">
+                             <span className="bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 px-1.5 py-0.5 text-[10px] font-bold rounded">
                                 TRANSLATED
                              </span>
                         )}
                         {job.group_by_punctuation && (
-                             <span className="bg-amber-500/20 text-amber-400 border border-amber-500/30 px-2 py-1 text-xs font-bold rounded">
+                             <span className="bg-amber-500/20 text-amber-400 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-bold rounded">
                                 GROUPED
                              </span>
                         )}
-                        <span className="text-sm font-mono text-slate-400">
+                        <span className="text-xs font-mono text-slate-400">
                             #{job.id}
                         </span>
                     </div>
-                    <p className="text-slate-200 font-medium truncate">
+                    <p className="text-sm text-slate-200 font-medium truncate" title={job.original_filename}>
                         {job.original_filename}
                     </p>
-                    <p className="text-xs text-slate-400 mt-1">
+                    <p className="text-[11px] text-slate-400 mt-0.5 truncate">
                         {job.voice_name} • {job.model_name} • {formatDateTime(job.created_at)}
                     </p>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
-                    {job.audio_url && (
+                <div className="flex items-center flex-shrink-0">
+                    {audioUrl && (
                         <button
                             onClick={(e) => {
                                 e.stopPropagation();
                                 const a = document.createElement('a');
-                                a.href = job.audio_url!;
-                                const ext = job.audio_url!.split('.').pop()?.split('?')[0] || 'mp3';
+                                a.href = audioUrl;
+                                const ext = audioUrl.split('.').pop()?.split('?')[0] || 'mp3';
                                 a.download = `job_${job.id}.${ext}`;
                                 a.target = '_blank';
                                 document.body.appendChild(a);
@@ -109,9 +113,9 @@ export const JobTableRow = memo(({
                                 document.body.removeChild(a);
                             }}
                             title="Download audio"
-                            className="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-700/50 rounded-lg transition"
+                            className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-700/50 rounded-lg transition"
                         >
-                            <Download size={18} />
+                            <Download size={16} />
                         </button>
                     )}
                     <button
@@ -120,9 +124,9 @@ export const JobTableRow = memo(({
                             onDownloadSrt(job);
                         }}
                         title={isTranslated ? "Download Translated SRT" : "Download SRT"}
-                        className="p-2 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/20 rounded-lg transition"
+                        className="p-1.5 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/20 rounded-lg transition"
                     >
-                        <Download size={18} />
+                        <Download size={16} />
                     </button>
                     <button
                         onClick={(e) => {
@@ -130,9 +134,9 @@ export const JobTableRow = memo(({
                             onLoad(job);
                         }}
                         title="Load this job"
-                        className="p-2 text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/20 rounded-lg transition"
+                        className="p-1.5 text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/20 rounded-lg transition"
                     >
-                        <Copy size={18} />
+                        <Copy size={16} />
                     </button>
                     <button
                         onClick={(e) => {
@@ -140,9 +144,9 @@ export const JobTableRow = memo(({
                             onDelete(job.id);
                         }}
                         title="Delete job"
-                        className="p-2 text-red-400 hover:text-red-300 hover:bg-red-500/20 rounded-lg transition"
+                        className="p-1.5 text-red-400 hover:text-red-300 hover:bg-red-500/20 rounded-lg transition"
                     >
-                        <Trash2 size={18} />
+                        <Trash2 size={16} />
                     </button>
                 </div>
             </div>
@@ -199,11 +203,11 @@ export const JobTableRow = memo(({
                         </div>
                     </div>
 
-                    {job.audio_url && (
+                    {audioUrl && (
                         <div>
                             <p className="text-xs text-slate-500 mb-2">Preview Audio</p>
                             <AudioWaveformPlayer 
-                                audioUrl={job.audio_url}
+                                audioUrl={audioUrl}
                                 showDownload={true}
                                 downloadFilename={`job_${job.id}`}
                                 barColor="#6366f1"

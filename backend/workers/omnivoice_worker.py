@@ -16,7 +16,7 @@ import soundfile as sf
 import torch
 import uvicorn
 from fastapi import FastAPI, HTTPException, Header, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Global state
 app = FastAPI(title="OmniVoice Local Worker", docs_url=None, redoc_url=None)
@@ -62,6 +62,7 @@ class SynthesizeRequest(BaseModel):
     ref_audio_path: Optional[str] = None
     ref_text: Optional[str] = None
     language: Optional[str] = None
+    duration: Optional[float] = Field(default=None, gt=0, le=600)
 
 
 def verify_token(x_session_token: Optional[str] = Header(None)):
@@ -162,7 +163,9 @@ def synthesize(req: SynthesizeRequest, x_session_token: Optional[str] = Header(N
 
     # Generate speech with explicit language and prompt
     try:
-        wavs = model.generate(text=req.text, language=req.language, voice_clone_prompt=prompt)
+        # Without a duration the model estimates it from the text and the reference.
+        options = {} if req.duration is None else {"duration": req.duration}
+        wavs = model.generate(text=req.text, language=req.language, voice_clone_prompt=prompt, **options)
     except torch.cuda.OutOfMemoryError:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()

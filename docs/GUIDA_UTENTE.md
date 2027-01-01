@@ -90,6 +90,13 @@ Quando è selezionato **Higgs Audio v3**:
 - Clicca su un tag per inserirlo istantaneamente nella posizione del cursore.
 - Clicca sul pulsante **"Guida Sintassi & Emozioni"** per aprire il modal illustrativo sul condizionamento acustico del modello.
 
+### Emozione e stile per segmento
+Con **Higgs Audio v3** e **Qwen3-TTS** (Voice Design e 1.7B con voci integrate) ogni segmento può avere **un'emozione e/o uno stile** (sussurrato, urlato, cantato):
+- nell'editor dei sottotitoli, prima di generare;
+- in **Review Audio**, per sottotitoli e script: dopo la scelta premi **Rigenera** su quel segmento.
+
+La scelta resta separata dal testo, quindi non compare nei sottotitoli esportati. Con Higgs sostituisce un eventuale tag dello stesso tipo già scritto nel testo. È un'indicazione: l'effetto dipende dalla voce.
+
 ### 3.3. OmniVoice: Tag Non-Verbali & Fonetica CMU Inline
 Quando è selezionato **OmniVoice**:
 - **Tag Paralinguistici Inline**: Inserisci vocalizzazioni espressive racchiuse tra quadre (es. `[laughter]`, `[sigh]`, `[confirmation-en]`).
@@ -109,8 +116,24 @@ Quando è selezionato **OmniVoice**:
 |--------|:--------------------:|:------------------------------------:|------|
 | **Higgs Audio v3** | Obbligatorio (WAV) | Opzionale | Usa embedding acustici e supporta il controllo emotivo via tag |
 | **OmniVoice** | Obbligatorio (WAV) | **Obbligatorio** | Genera prompt biometrici crittografati in cache (`VoiceClonePrompt`) |
-| **Qwen3-TTS** | Obbligatorio (WAV ≥3s) | Opzionale | Fornire il testo di trascrizione migliora notevolmente la somiglianza vocale |
+| **Qwen3-TTS** | Obbligatorio (WAV ≥3s) | Opzionale | Si può ignorare con Follow Accent quando il testo è in un'altra lingua (vedi 4.1) |
 | **VibeVoice** | Obbligatorio (WAV) | Non utilizzato | Sincronizzazione multi-speaker |
+
+### 4.1. Follow Accent: usare o ignorare la trascrizione
+
+Con **Qwen3-TTS (Base)** e **Higgs Audio v3** la trascrizione della voce è facoltativa, e l'interruttore **Follow Accent** nello Step 3 decide se usarla:
+
+- **Acceso** (predefinito): il modello usa audio e testo del riferimento. La somiglianza è maggiore, ma può portarsi dietro anche **l'accento della lingua di riferimento**.
+- **Spento**: la trascrizione viene ignorata. La somiglianza può calare, ma la pronuncia è più libera di seguire la lingua del testo.
+
+| Situazione | Follow Accent |
+|---|---|
+| Voce e testo nella **stessa lingua** | Acceso |
+| Voce e testo in **lingue diverse** (es. voce italiana, testo inglese) | Spento |
+
+Puoi quindi tenere la trascrizione su tutte le voci. Con **OmniVoice** è sempre obbligatoria e l'interruttore non compare. La scelta si salva nel job e vale anche quando rigeneri un singolo segmento.
+
+> Il risultato dipende dalla voce: verifica sempre con un ascolto.
 
 ---
 
@@ -119,6 +142,7 @@ Quando è selezionato **OmniVoice**:
 Accessibile dall'icona **Microfono** in alto a destra:
 - **Carica Voce**: Carica un file audio WAV o MP3 pulito (durata consigliata 3–10 secondi).
 - **Trascrizioni**: Aggiungi o modifica il testo corrispondente all'audio di riferimento.
+- **Transcribe**: Trascrive la voce sul tuo computer (inglese, italiano, spagnolo, portoghese) con TinyASR, da installare con l'opzione `t` del downloader. Il testo va controllato: si salva solo premendo **Save**. Se la voce parla una lingua diversa da quella nel nome, vieni avvisato.
 - **Riprocessa**: Rimuove il rumore di fondo e normalizza il volume con SoX e FFmpeg.
 - **Elimina**: Rimuove definitivamente le voci inutilizzate.
 

@@ -1,4 +1,5 @@
 import { apiGet, apiPostJson, apiFetch } from './apiClient';
+import type { SegmentTiming } from '../types/speed';
 import type { Job } from '../hooks/useJobArchive';
 
 export interface JobsResponse {
@@ -10,6 +11,7 @@ export interface RelinkAudioResponse {
     relinked: number[];
     missing: number[];
     silent: number[];
+    timings?: SegmentTiming[];
 }
 
 export const jobsApi = {

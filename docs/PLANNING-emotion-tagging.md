@@ -1,6 +1,6 @@
 # Planning — Preprocessing LLM per Emotion Tagging
 
-> Stato: **IPOTESI FUTURA / NON PIANIFICATO**. Bozza creata: 2026-06-22.
+> Stato: **FASE OPZIONALE**, superata come punto di partenza dal [piano sulle emozioni per segmento](PLANNING-emozioni-segmenti.md) del 2027-01-01. Bozza creata: 2026-06-22, prima dell'integrazione di Higgs.
 > Owner: nispa. Da rivalutare solo quando esistono provider locali integrati o candidati recenti che supportano davvero tag emotivi/prosodici utili al workflow.
 
 ## Contesto e decisioni prese

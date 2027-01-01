@@ -222,4 +222,8 @@ def test_omnivoice_worker_language_forwarded(monkeypatch):
     _, kwargs = mock_model.generate.call_args
     assert kwargs.get("language") == "en"
     assert kwargs.get("text") == "[laughter] English [sigh] [B EY1 S]"
+    assert "duration" not in kwargs
+
+    client.post("/synthesize", json={"text": "Hi", "duration": 2.5}, headers={"X-Session-Token": "test-token"})
+    assert mock_model.generate.call_args.kwargs["duration"] == 2.5
 

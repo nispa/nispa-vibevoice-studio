@@ -57,6 +57,8 @@ describe('Script Mode saved lines', () => {
         vi.mocked(ttsApi.rebuildFinalAudio).mockResolvedValue({ audio_url: '/outputs/job_93_final.mp3', format: 'mp3' });
         fireEvent.click(screen.getByTitle('Regenerate this segment'));
         await waitFor(() => expect(ttsApi.rebuildFinalAudio).toHaveBeenCalledWith(93, 'mp3'));
+        // Scripts have no subtitle time to fit.
+        expect(screen.queryByText('Fit subtitle time')).not.toBeInTheDocument();
 
         const sent = vi.mocked(ttsApi.generateSegment).mock.calls[0][0];
         expect(['voice_id', 'model_name', 'language', 'voice_description', 'original_filename'].map(k => sent.get(k)))

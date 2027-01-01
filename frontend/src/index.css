@@ -5,6 +5,7 @@
   --foreground: #f8fafc; /* slate-50 */
   --primary: #3b82f6; /* blue-500 */
   --card: rgba(30, 41, 59, 0.7); /* slate-800 with opacity */
+  scrollbar-color: #475569 transparent; /* inherited by every scroll area */
 }
 
 body {

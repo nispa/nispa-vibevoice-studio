@@ -38,6 +38,11 @@ export interface Model {
     supports_voice_design: boolean;
     supports_voice_clone?: boolean;
     supports_emotion_tags?: boolean;
+    /** The voice transcript is optional and, when used, makes the clone follow its accent. */
+    supports_follow_accent?: boolean;
+    /** Emotions and styles a segment can ask for; empty when unsupported. */
+    emotions?: string[];
+    styles?: string[];
     inline_tags?: { token: string; label: string; description: string }[];
     inline_tag_guidance?: string | null;
     requires_reference?: boolean;

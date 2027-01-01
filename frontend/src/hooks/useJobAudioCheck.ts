@@ -6,6 +6,7 @@ import { jobsApi } from '../services/jobsApi';
 import type { RelinkAudioResponse } from '../services/jobsApi';
 import { API_BASE_URL } from '../services/apiClient';
 import { filePathToHttpUrl } from '../utils/audio';
+import type { SegmentTiming } from '../types/speed';
 import { showToast } from '../utils/uiEvents';
 
 /** Segments whose audio needs attention, by segment index. */
@@ -18,7 +19,14 @@ interface AudioCheck {
     jobId: number;
     missing: number[];
     silent: number[];
+    timings: ReadonlyMap<number, SegmentTiming>;
 }
+
+const NO_TIMINGS: ReadonlyMap<number, SegmentTiming> = new Map();
+
+const toCheck = (jobId: number, { missing, silent, timings = [] }: RelinkAudioResponse): AudioCheck => ({
+    jobId, missing, silent, timings: new Map(timings.map(t => [t.index, t])),
+});
 
 const hasAudio = (s: SubtitleSegment) => Boolean(s.audioUrl || s.audioBase64);
 
@@ -80,7 +88,7 @@ export function useJobAudioCheck(
     const setCheckResult = useCallback((result: RelinkAudioResponse | null) => {
         checkSeqRef.current++;
         setIsCheckingAudio(false);
-        setAudioCheck(result && { jobId: result.job.id, missing: result.missing, silent: result.silent });
+        setAudioCheck(result && toCheck(result.job.id, result));
     }, []);
 
     const checkJobAudio = useCallback(async (id: number, notify = false) => {
@@ -89,7 +97,7 @@ export function useJobAudioCheck(
         try {
             const result = await jobsApi.relinkAudio(id);
             if (seq !== checkSeqRef.current) return;
-            setAudioCheck({ jobId: id, missing: result.missing, silent: result.silent });
+            setAudioCheck(toCheck(id, result));
 
             // Fill only the gaps, so edits not saved yet are kept. A different text
             // means the segments were regrouped and the indexes no longer match.
@@ -110,5 +118,7 @@ export function useJobAudioCheck(
         }
     }, [setSegments]);
 
-    return { audioIssues, isCheckingAudio, checkJobAudio, setCheckResult };
+    const timings = audioCheck && audioCheck.jobId === jobId ? audioCheck.timings : NO_TIMINGS;
+
+    return { audioIssues, timings, isCheckingAudio, checkJobAudio, setCheckResult };
 }
